@@ -180,7 +180,7 @@ local function CheckSkill()
 		ns.cdb.skillObs = nil -- 1.2.6 and older stored raw counts; replaced by ratios
 		ns.cdb.catchesSinceSkill = 0
 		if ns.db.skillAlert then
-			PlaySound(SOUNDKIT and SOUNDKIT.IG_QUEST_LOG_ABANDON_QUEST or 846)
+			ns.Play("skill", 846)
 			ns:Fire("TOAST", "Fishing " .. base, "Skill up", D.FISHING_ICON, { 0.2, 0.8, 1 })
 		end
 		ns:Fire("STATS")
@@ -237,6 +237,7 @@ local function RecordItem(itemID, qty)
 		db.fish[itemID] = entry
 	end
 	entry.n = entry.n + qty
+	entry.last = time()
 	entry.zones[zone] = (entry.zones[zone] or 0) + qty
 
 	local name, _, quality, _, _, _, _, _, _, icon = api.ItemInfo(itemID)
@@ -254,10 +255,10 @@ local function RecordItem(itemID, qty)
 	ns:Fire("CATCH_ITEM", itemID, qty, quality, isNew)
 	if isNew and db.newFishAlert then
 		ns:Fire("TOAST", name or ("Item " .. itemID), "New in your journal", icon, { 0.4, 1, 0.4 })
-		PlaySound(SOUNDKIT and SOUNDKIT.UI_EPICLOOT_TOAST or 31578)
+		ns.Play("discovery", 31578)
 	elseif db.rareAlert and ((quality and quality >= 2) or D.notable[itemID]) then
 		ns:Fire("TOAST", name or ("Item " .. itemID), "Notable catch", icon, { 1, 0.82, 0 })
-		PlaySound(SOUNDKIT and SOUNDKIT.RAID_WARNING or 8959)
+		ns.Play("rare", 8959)
 	end
 end
 

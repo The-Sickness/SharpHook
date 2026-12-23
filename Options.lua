@@ -298,6 +298,8 @@ local DRAWERS = {
 		blurb = "Lures, gear sets, looting and sound.",
 		top = "gearsets",
 		rows = {
+			{ "bagAlert", "Warn when general bag slots run low" },
+			{ "lureAlert", "Warn when usable lures run low" },
 			{ "autoLure", "Lure first", "When your pole has no lure, the next press applies your best usable lure." },
 			{ "autoGear", "Swap full fishing set", "With no pole on, the key swaps in your saved fishing set." },
 			{ "autoLoot", "Auto loot while fishing" },
@@ -340,6 +342,7 @@ local DRAWERS = {
 		key = "logbook", name = "Logbook", item = 6522,
 		blurb = "Alerts, the journal and what your catch is worth.",
 		rows = {
+			{ "summary", "Show session report after putting away the pole", "Re-equip within four seconds to skip it. Use New session to clear the totals." },
 			{ "rareAlert", "Notable catch alerts" },
 			{ "newFishAlert", "New journal entry alerts" },
 			{ "skillAlert", "Skill up alerts" },
@@ -372,6 +375,10 @@ local DRAWERS = {
 			{ "hud.locked", "Lock the HUD in place" },
 			{ "minimap.hide", "Hide the minimap button" },
 		},
+	},
+	{
+		key = "sounds", name = "Sounds", icon = D.FISHING_ICON,
+		blurb = "Choose a sound for each alert. Test previews it on Master.",
 	},
 	{
 		key = "hotkeys", name = "Hotkeys", item = 6289,
@@ -469,7 +476,7 @@ local function ThemesBlock(page, y)
 	y = y - 2 * 32 - 4
 	local note = Label(page, FRIZ, 10, TAN)
 	note:SetPoint("TOPLEFT", 16, y)
-	note:SetText("HUD size: /sh scale 0.5 to 2")
+	note:SetText("Compact shows stats. Strip stays small. Full shows the original HUD.")
 	return y - 26
 end
 
@@ -500,6 +507,124 @@ local function BindsBlock(page, y)
 	return y - 30
 end
 
+-- Choices share the same saved values and refresh paths as the slash commands.
+local choices = {}
+local tones = { "Off", "Bell", "Chime", "Reward", "Alarm" }
+local groups = {
+	looks = {
+		{ "hud.layout", "HUD layout", { "compact", "strip", "full" } },
+		{ "hud.scale", "HUD scale", { .5, .65, .75, .85, .9, 1, 1.1, 1.2, 1.35, 1.5, 1.75, 2 } },
+	},
+	tackle = {
+		{ "bagLimit", "Free slot warning", { 0, 1, 2, 3, 5, 8, 10, 15, 20 } },
+		{ "lureLimit", "Lure warning", { 0, 1, 2, 3, 5, 10, 15, 20 } },
+		{ "preferredLure", "Preferred lure", { 0, 6529, 6530, 6811, 6532, 7307, 6533 } },
+	},
+	logbook = { { "idleSeconds", "Pause after (seconds)", { 30, 45, 60, 90, 120, 180, 300 } } },
+	charts = { { "runRecheck", "Recheck pools (minutes)", { 1, 2, 4, 5, 8, 10, 15, 20, 30, 60, 120 } } },
+	callouts = { { "callThrottle", "Repeat delay (seconds)", { 10, 30, 60, 90, 120, 180, 300, 600, 1800 } } },
+	sounds = {
+		{ "soundChannel", "Sound channel", { "Master", "SFX", "Music", "Ambience" } },
+		{ "sounds.spotted", "Hostile sighted", tones },
+		{ "sounds.threat", "Threat / nemesis", tones },
+		{ "sounds.discovery", "New discovery", tones },
+		{ "sounds.rare", "Notable catch", tones },
+		{ "sounds.skill", "Skill gain", tones },
+		{ "sounds.bags", "Bag space", tones },
+		{ "sounds.lures", "Lure supply", tones },
+		{ "sounds.expired", "Lure expired", tones },
+	},
+}
+
+local function Choice(page, y, row)
+	local path, label, values = unpack(row)
+	local title = Label(page, FRIZ, 12, CREAM)
+	title:SetPoint("TOPLEFT", 18, y - 6)
+	title:SetText(label)
+	local lure = path == "preferredLure"
+	local function Read()
+		if lure then return ns.cdb.preferredLure or 0 end
+		return Get(path)
+	end
+	local b = Button(page, 180, 26, "")
+	b:SetPoint("TOPLEFT", 188, y)
+	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	local function Update()
+		local value = Read()
+		if lure then value = value == 0 and "Automatic" or ns.api.ItemInfo(value) or ("Item " .. value) end
+		b:SetLabel(tostring(value))
+	end
+	choices[#choices+1] = Update
+	local function Step(reverse)
+		local i, current = 0, Read()
+		for k,v in ipairs(values) do if v == current then i = k break end end
+		local value = values[(i + (reverse and -2 or 0)) % #values + 1]
+		if lure then
+			ns.cdb.preferredLure = value ~= 0 and value or nil
+		else
+			Set(path,value)
+		end
+		if path == "bagLimit" or path == "lureLimit" then ns.supplies:Scan() end
+		OnChanged(path)
+		Update()
+	end
+	b:SetScript("OnClick",function(_, mouse) Step(mouse == "RightButton") end)
+	local nextButton = Button(page, 58, 26, values == tones and "Test" or "Next")
+	nextButton:SetPoint("LEFT",b,"RIGHT",5,0)
+	nextButton:SetScript("OnClick",function()
+		if values == tones then ns.Play(path:sub(8), 8960, true) else Step(false) end
+	end)
+	return y - 34
+end
+
+local function ExtraControls(page, y, key)
+	if groups[key] then
+		local hint = Label(page, FRIZ, 10, TAN)
+		hint:SetPoint("TOPLEFT",18,y)
+		hint:SetText("Click a value to advance. Right-click to go back.")
+		y = y - 18
+		for _, row in ipairs(groups[key]) do y = Choice(page, y, row) end
+	end
+	if key == "lookout" then
+		local t = Label(page, FRIZ, 12, CREAM)
+		t:SetPoint("TOPLEFT",18,y-6)
+		t:SetText("Bail-out mount")
+		local edit = CreateFrame("EditBox", nil, page, "InputBoxTemplate")
+		edit:SetSize(172,24)
+		edit:SetPoint("TOPLEFT",192,y)
+		edit:SetMaxLetters(70)
+		edit:SetAutoFocus(false)
+		local function Reset()
+			edit:SetText(ns.cdb.bailMount or "auto")
+			edit:ClearFocus()
+		end
+		local function Apply()
+			local name = edit:GetText():match("^%s*(.-)%s*$")
+			if name:find("[%c/;]") then return Reset() end
+			ns.cdb.bailMount = name ~= "" and name:lower() ~= "auto" and name or nil
+			ns:AfterCombat("mountChoice",function() ns.pvp:RefreshBail() end)
+			Reset()
+		end
+		edit:SetScript("OnEscapePressed",Reset)
+		edit:SetScript("OnEnterPressed",Apply)
+		page:HookScript("OnShow",Reset)
+		local apply = Button(page,58,26,"Save")
+		apply:SetPoint("LEFT",edit,"RIGHT",8,0)
+		apply:SetScript("OnClick",Apply)
+		y = y - 36
+	elseif key == "logbook" then
+		local report = Button(page,160,26,"Session report")
+		report:SetPoint("TOPLEFT",18,y)
+		report:SetScript("OnClick",function() ns.supplies:Report() end)
+		local scan = Button(page,160,26,"Scan prices at AH")
+		scan:SetPoint("LEFT",report,"RIGHT",8,0)
+		scan:SetScript("OnClick",function() ns.prices:Scan(true) end)
+		y = y - 36
+	end
+	return y
+end
+
+
 local function BuildPage(drawer)
 	local page = CreateFrame("Frame", nil, scrollChild)
 	page:SetPoint("TOPLEFT")
@@ -513,6 +638,7 @@ local function BuildPage(drawer)
 	if drawer.top == "gearsets" then y = GearSetsBlock(page, y)
 	elseif drawer.top == "themes" then y = ThemesBlock(page, y)
 	elseif drawer.top == "binds" then y = BindsBlock(page, y) end
+	y = ExtraControls(page, y, drawer.key)
 	for _, row in ipairs(drawer.rows or {}) do
 		y = CheckRow(page, row, y, page:GetWidth())
 	end
@@ -640,6 +766,7 @@ end
 
 function O:Refresh()
 	if not win then return end
+	for _, update in ipairs(choices) do update() end
 	for _, cb in ipairs(checks) do cb:SetChecked(Get(cb.path) and true or false) end
 	for i, btn in ipairs(bindButtons) do
 		local key = KeyLabel((O:KeysFor(i)))
@@ -702,6 +829,10 @@ ns:Listen("THEME", function() if win and win:IsShown() then O:Refresh() end end)
 -- Slash commands
 -------------------------------------------------------------------------------
 local HELP = {
+	"|cffffffff/sh layout compact|r, strip or full",
+	"|cffffffff/sh summary|r fishing report",
+	"|cffffffff/sh fish|r search catches",
+	"|cffffffff/sh sounds|r choose alert sounds",
 	"|cffffffff/sh|r toggle the HUD",
 	"|cffffffff/sh options|r settings window",
 	"|cffffffff/sh key|r set your fishing key",
@@ -733,6 +864,18 @@ SlashCmdList.SHARPHOOK = function(msg)
 	local cmd, arg = (msg or ""):lower():match("^%s*(%S*)%s*(.-)%s*$")
 	if cmd == "" then
 		ns.hud:Toggle()
+	elseif cmd == "layout" then
+		if arg == "strip" or arg == "compact" or arg == "full" then
+			ns.db.hud.layout = arg
+			ns.hud:UpdateVisibility()
+			O:Refresh()
+		else O:Open("looks") end
+	elseif cmd == "summary" or cmd == "report" then
+		ns.supplies:Report()
+	elseif cmd == "fish" then
+		ns.journal:Show("fish")
+	elseif cmd == "sounds" then
+		O:Open("sounds")
 	elseif cmd == "key" then
 		O:CaptureKey(1)
 	elseif cmd == "keys" or cmd == "binds" then

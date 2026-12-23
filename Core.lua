@@ -132,7 +132,11 @@ end
 -- Saved variables
 -------------------------------------------------------------------------------
 local defaults = {
-	hud = { shown = true, locked = false, scale = 1, point = "CENTER", x = 320, y = -120, onlyFishing = true },
+	summary = true, bagAlert = true, lureAlert = true, bagLimit = 5, lureLimit = 2,
+	soundChannel = "Master",
+	sounds = { bags = "Alarm", lures = "Bell", rare = "Alarm", discovery = "Reward",
+		skill = "Chime", threat = "Alarm", spotted = "Bell", expired = "Off" },
+	hud = { layout = "compact", shown = true, locked = false, scale = 1, point = "CENTER", x = 320, y = -120, onlyFishing = true },
 	journalPos = nil,
 	idleSeconds = 60,
 	oneKey = true,

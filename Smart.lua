@@ -162,17 +162,24 @@ local function LureUsed()
 		if lureCounts[id] and now < lureCounts[id] then used = id end
 		lureCounts[id] = now
 	end
-	used = used or ns.fish:BestLure()
+	if not used then return end
 	local c = ns.db.coach
 	c.luresUsed = (c.luresUsed or 0) + 1
-	if used then c.lureCost = (c.lureCost or 0) + ns.prices:Get(used) end
+	local cost = ns.prices:Get(used)
+	c.lureCost = (c.lureCost or 0) + cost
+	local session = ns.tracker:Session()
+	session.lureCost = (session.lureCost or 0) + cost
 end
 
-local function OnTick(dt)
+local function CheckLure()
 	local on = ns.fish:LureActive() and true or false
 	if on and not lureWasOn then LureUsed() end
 	lureWasOn = on
-	local b = Bucket(ns.ZoneKey(), on)
+	return on
+end
+
+local function OnTick(dt)
+	local b = Bucket(ns.ZoneKey(), CheckLure())
 	b.sec = b.sec + (dt or 1)
 end
 
@@ -234,6 +241,17 @@ ns:Listen("LOGIN", function()
 	lureWasOn = ns.fish:LureActive() and true or false
 end)
 
+ns:Listen("FISHING_MODE", function(on)
+	if on then
+		SnapshotLures()
+		lureWasOn = ns.fish:LureActive() and true or false
+	end
+end)
+ns:On("UNIT_INVENTORY_CHANGED", function(_, unit)
+	if unit == "player" and ns.db and ns.db.coach and ns.fish.mode then
+		C_Timer.After(.3, function() if ns.fish.mode then CheckLure() end end)
+	end
+end)
 ns:Listen("POOL", OnPool)
 ns:Listen("FISH_TICK", OnTick)
 ns:Listen("CATCH", function()

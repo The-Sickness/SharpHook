@@ -152,7 +152,7 @@ end)
 ns:Listen("UNDER_ATTACK", function() F:Flash("attack") end)
 ns:Listen("FISH_TICK", function()
 	local on = ns.fish:LureActive() and true or false
-	if lureWasOn and not on and ns.fish:IsPoleEquipped() then F:Flash("lure") end
+	if lureWasOn and not on and ns.fish:IsPoleEquipped() then F:Flash("lure") ns.Play("expired", 8960) end
 	lureWasOn = on
 end)
 ns:Listen("STATS", function()

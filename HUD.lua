@@ -136,6 +136,8 @@ local function Build()
 	icon:SetTexture(D.FISHING_ICON)
 	icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 
+	hud.supply = Text(hud, 10, "")
+	hud.supply:SetPoint("TOPRIGHT", -31, -12)
 	local title = Text(hud, 12, "", "title")
 	title:SetPoint("LEFT", icon, "RIGHT", 6, 0)
 	ns.skin:Title(title)
@@ -506,8 +508,148 @@ local function ActionText(state)
 	return k
 end
 
+-- Compact and Strip share a secure cast surface. Geometry only changes out of combat.
+local deck
+local function BuildDeck()
+	local f = CreateFrame("Frame", "SharpHookCompact", UIParent)
+	deck = f
+	f:Hide()
+	f:SetSize(352, 148)
+	f:SetFrameStrata("MEDIUM")
+	f:SetClampedToScreen(true)
+	f:SetMovable(true)
+	f:EnableMouse(true)
+	f:RegisterForDrag("LeftButton")
+	f:SetScript("OnDragStart", function(self)
+		if not ns.db.hud.locked and not InCombatLockdown() then self:StartMoving() end
+	end)
+	f:SetScript("OnDragStop", function(self)
+		self:StopMovingOrSizing()
+		local point, _, _, x, y = self:GetPoint()
+		local p = ns.db.hud
+		p.point, p.x, p.y = point, x, y
+	end)
+	local bg, edges = Glass(f)
+	local rule = f:CreateTexture(nil, "ARTWORK")
+	rule:SetColorTexture(1,1,1,1)
+	rule:SetPoint("TOPLEFT")
+	rule:SetPoint("BOTTOMLEFT")
+	rule:SetWidth(3)
+	ns.skin:Panel(f, bg, edges, rule)
+	local function Label(parent, x, y, w, size, align)
+		local t = Text(parent, size, "")
+		t:SetPoint("TOPLEFT", x, -y)
+		t:SetWidth(w)
+		t:SetJustifyH(align or "LEFT")
+		return t
+	end
+	local function Link(parent, x, y, w, label, fn)
+		local b = CreateFrame("Button", nil, parent)
+		b:SetSize(w,20)
+		b:SetPoint("TOPLEFT",x,-y)
+		local hl = b:CreateTexture(nil, "HIGHLIGHT")
+		hl:SetAllPoints()
+		hl:SetColorTexture(.3,.72,1,.17)
+		b.text = Label(b,0,4,w,11,"CENTER")
+		b.text:SetText(label)
+		b:SetScript("OnClick",fn)
+		return b
+	end
+	f.place = Label(f,13,8,185,11)
+	Link(f,201,4,53,"Journal",function() ns.journal:Show("fish") end)
+	Link(f,257,4,62,"Settings",function() ns.options:Open("looks") end)
+	Link(f,321,4,22,"X",function() H:Close() end)
+	local action = CreateFrame("Button", "SharpHookCompactCast", f, "SecureActionButtonTemplate")
+	action:SetPoint("TOPLEFT",12,-27)
+	action:SetSize(328,32)
+	ns.fish:RegisterCastButton(action)
+	local shade = action:CreateTexture(nil,"BACKGROUND")
+	shade:SetAllPoints()
+	shade:SetColorTexture(.18,.65,.74,.14)
+	local hl = action:CreateTexture(nil,"HIGHLIGHT")
+	hl:SetAllPoints()
+	hl:SetColorTexture(.23,.8,.91,.13)
+	local icon = action:CreateTexture(nil,"ARTWORK")
+	icon:SetSize(22,22)
+	icon:SetPoint("LEFT",5,0)
+	icon:SetTexture(D.FISHING_ICON)
+	icon:SetTexCoord(.08,.92,.08,.92)
+	f.action = Label(action,34,8,244,14)
+	f.clock = Label(action,278,8,44,13,"RIGHT")
+	f.bar = Bar(f,4,"timer")
+	f.bar:SetPoint("TOPLEFT",12,-59)
+	f.bar:SetWidth(328)
+	f.line = Label(f,13,70,326,11)
+	local panel = CreateFrame("Frame",nil,f)
+	f.detail = panel
+	panel:SetPoint("TOPLEFT",12,-90)
+	panel:SetSize(328,52)
+	f.values = {}
+	for i, caption in ipairs({"CAUGHT", "PER HOUR", "VALUE", "BAG SLOTS", "LURES"}) do
+		local x = (i-1)*66
+		local t = Label(panel,x,0,64,10,"CENTER")
+		t:SetTextColor(.61,.72,.81)
+		t:SetText(caption)
+		f.values[i] = Label(panel,x,13,64,14,"CENTER")
+	end
+	f.watch = Link(panel,0,32,205,"",function() ns.callout:CallOut() end)
+	f.watch.text:SetJustifyH("LEFT")
+	Link(panel,208,32,58,"Report",function() ns.supplies:Report() end)
+	Link(panel,268,32,60,"Pool Run",function() ns.run:Toggle() end)
+	local elapsed = 0
+	f:SetScript("OnUpdate", function(self, dt)
+		elapsed = elapsed + dt
+		if elapsed < .1 then return end
+		elapsed = 0
+		local fish = ns.fish
+		if fish.lineOut then
+			local left = math.max(0, fish.channelEnd - GetTime())
+			self.bar:SetValue(left / math.max(.1, fish.channelEnd - fish.channelStart))
+			self.clock:SetText(string.format("%.1fs", left))
+		else
+			self.clock:SetText("")
+			self.bar:SetValue(0)
+		end
+		if self.state ~= fish.state then
+			self.state = fish.state
+			self.action:SetText(ActionText(fish.state))
+		end
+	end)
+end
+
+local function RefreshDeck()
+	if not deck or not deck:IsShown() then return end
+	local t, stock = ns.tracker, ns.supplies
+	local s = t:Session()
+	local active, left = ns.fish:LureActive()
+	local rank, cap = ns.fish:GetSkill()
+	local recent = ns.db.watch and ns.watch:Recent(60) or {}
+	local hostile = recent[1]
+	local threat = hostile and ("|cffff7262" .. (hostile.targeting and "Targeted by " or "Nearby  ") .. (hostile.name or "?") .. "|r")
+	local paused = s.casts > 0 and not t:IsActive()
+	deck.place:SetText("|cff66e6cf" .. ns.ZoneKey() .. "|r")
+	deck.action:SetText(ActionText(ns.fish.state))
+	local lure = active and ns.FormatClock(left) or "none"
+	if ns.db.hud.layout == "strip" then
+		deck.line:SetText(threat or ("Lure  " .. lure .. "     Supply  " .. stock:Label("lures")
+			.. "     Free  " .. stock:Label("free") .. "     Caught  " .. s.catches))
+		return
+	end
+	deck.line:SetText(string.format("Skill  %d/%d      Lure  %s      %s", rank, cap, lure,
+		paused and "|cffffbf59Paused|r" or ns.FormatTime(s.active)))
+	deck.values[1]:SetText("|cff65ebbb" .. s.catches .. "|r")
+	deck.values[2]:SetText(s.active >= 60 and string.format("%.0f",t:FishPerHour()) or "-")
+	deck.values[3]:SetText(hud.cells[5]:GetText() or "")
+	deck.values[4]:SetText(stock:Label("free"))
+	deck.values[5]:SetText(stock:Label("lures"))
+	deck.watch.text:SetText(threat or (ns.db.watch and "|cff85bfb4No recent sightings|r" or "|cff96a4b4Watchtower off|r"))
+	deck.watch:SetEnabled(hostile ~= nil)
+end
+
+
 function H:RefreshState()
 	if not hud or hud.built ~= true then return end
+	RefreshDeck()
 	local state = ns.fish.state
 	hud.action.text:SetText(ActionText(state))
 	if state == "combat" then
@@ -612,6 +754,7 @@ function H:RefreshStats()
 	elseif v >= 100 then cell = string.format("|cffc7c7cf%ds|r", math.floor(v / 100))
 	else cell = string.format("|cffeda55f%dc|r", math.floor(v)) end
 	hud.cells[5]:SetText(cell)
+	RefreshDeck()
 
 	for i, ic in ipairs(hud.recent) do
 		local id = s.recent[i]
@@ -751,11 +894,17 @@ end
 -- Visibility and position
 -------------------------------------------------------------------------------
 function H:ApplyPosition()
-	if not hud or InCombatLockdown() then return end
+	if not hud then return end
+	if InCombatLockdown() then return ns:AfterCombat("hudPosition", function() H:ApplyPosition() end) end
 	local p = ns.db.hud
 	hud:ClearAllPoints()
 	hud:SetPoint(p.point or "CENTER", UIParent, p.point or "CENTER", p.x or 0, p.y or 0)
 	hud:SetScale(p.scale or 1)
+	deck:ClearAllPoints()
+	deck:SetPoint(p.point or "CENTER", UIParent, p.point or "CENTER", p.x or 0, p.y or 0)
+	deck:SetScale(p.scale or 1)
+	deck:SetHeight(p.layout == "strip" and 89 or 148)
+	deck.detail:SetShown(p.layout ~= "strip")
 end
 
 -- Visibility
@@ -779,11 +928,12 @@ function H:UpdateVisibility()
 	if not hud or hud.built ~= true then return end
 	if InCombatLockdown() then return ns:AfterCombat("hudVis", function() H:UpdateVisibility() end) end
 	local want = self:Want()
+	self:ApplyPosition()
+	hud:SetShown(want and ns.db.hud.layout == "full")
+	deck:SetShown(want and ns.db.hud.layout ~= "full")
 	if want then
-		hud:Show()
+		ns.supplies:Scan()
 		self:RefreshAll()
-	else
-		hud:Hide()
 	end
 end
 
@@ -804,7 +954,7 @@ function H:Close()
 end
 
 function H:Toggle()
-	local show = not (hud and hud:IsShown())
+	local show = not self:Want()
 	if Auto() then H.visible = show else ns.db.hud.shown = show end
 	self:UpdateVisibility()
 end
@@ -835,6 +985,7 @@ end
 
 local slow = 0
 local function SlowTick()
+	if deck and deck:IsShown() then RefreshDeck() return end
 	if not hud or not hud:IsShown() then return end
 	slow = slow + 1
 	H:RefreshLure()
@@ -874,6 +1025,7 @@ local function Warn(msg)
 end
 
 ns:Listen("HOSTILE", function(e, reason)
+	RefreshDeck()
 	local r, g, b = ClassColor(e.classFile)
 	local name = "|cff" .. Hex(r, g, b) .. (e.name or "?") .. "|r"
 	local lvl = e.level and (e.level < 0 and " ??" or (" " .. e.level)) or ""
@@ -972,6 +1124,7 @@ end
 -------------------------------------------------------------------------------
 ns:Listen("LOGIN", function()
 	Build()
+	BuildDeck()
 	BuildMinimap()
 	-- 1.3.4: older builds could switch auto mode off from /sh, or leave the HUD
 	-- closed for good from the X. Start everyone on pole controlled visibility.
@@ -1005,6 +1158,11 @@ ns:Listen("CATCH", function() H:RefreshRace() end)
 ns:Listen("ESCAPE", function() H:RefreshRace() end)
 ns:Listen("MISSED", function() H:RefreshRace() end)
 ns:Listen("STATS", function() H:RefreshStats() H:RefreshSkill() end)
+ns:Listen("SUPPLY", function()
+	if not hud then return end
+	hud.supply:SetText("Free " .. ns.supplies:Label("free") .. "   Lures " .. ns.supplies:Label("lures"))
+	RefreshDeck()
+end)
 ns:Listen("KEY_CHANGED", function() H:RefreshState() end)
 ns:Listen("GEAR_CHANGED", function() H:RefreshAll() end)
 ns:Listen("COMBAT_END", function() H:RefreshAll() end)

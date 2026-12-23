@@ -70,11 +70,7 @@ end
 
 local function Sound(strong)
 	if not ns.db.watchSound then return end
-	if strong then
-		PlaySound(SOUNDKIT and SOUNDKIT.RAID_WARNING or 8959, "Master")
-	else
-		PlaySound(SOUNDKIT and SOUNDKIT.READY_CHECK or 8960, "Master")
-	end
+	ns.Play(strong and "threat" or "spotted", strong and 8959 or 8960)
 end
 
 local function Alert(e, reason)

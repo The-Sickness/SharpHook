@@ -28,7 +28,7 @@ local function Warn(msg, strong)
 		RaidNotice_AddMessage(RaidWarningFrame, msg, ChatTypeInfo and ChatTypeInfo["RAID_WARNING"] or { r = 1, g = 0.3, b = 0.1 })
 	end
 	if ns.db.watchSound then
-		PlaySound(SOUNDKIT and (strong and SOUNDKIT.RAID_WARNING or SOUNDKIT.READY_CHECK) or 8959, "Master")
+		ns.Play(strong and "threat" or "spotted", strong and 8959 or 8960)
 	end
 end
 
