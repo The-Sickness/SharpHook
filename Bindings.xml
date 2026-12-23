@@ -1,0 +1,22 @@
+<Bindings>
+	<Binding name="CLICK SharpHookCastButton:LeftButton" header="SHARPHOOK" category="ADDONS">
+	</Binding>
+	<Binding name="CLICK SharpHookLureButton:LeftButton" category="ADDONS">
+	</Binding>
+	<Binding name="CLICK SharpHookFightButton:LeftButton" category="ADDONS">
+	</Binding>
+	<Binding name="CLICK SharpHookBailButton:LeftButton" category="ADDONS">
+	</Binding>
+	<Binding name="SHARPHOOK_TOGGLEGEAR" category="ADDONS">
+		SharpHook_ToggleGear()
+	</Binding>
+	<Binding name="SHARPHOOK_JOURNAL" category="ADDONS">
+		SharpHook_ToggleJournal()
+	</Binding>
+	<Binding name="SHARPHOOK_POOLRUN" category="ADDONS">
+		SharpHook_PoolRun()
+	</Binding>
+	<Binding name="SHARPHOOK_CALLOUT" category="ADDONS">
+		SharpHook_CallOut()
+	</Binding>
+</Bindings>
