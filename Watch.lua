@@ -81,14 +81,18 @@ local function Alert(e, reason)
 	local now = GetTime()
 	local strong = reason == "targeting" or reason == "stealth" or reason == "attack"
 	if e.alerted and now - e.alerted < THROTTLE and not strong then return end
-	if strong and e.lastStrong and now - e.lastStrong < 20 then return end
+	if strong then
+		e.alertTimes = e.alertTimes or {}
+		if e.alertTimes[reason] and now - e.alertTimes[reason] < 20 then return end
+		e.alertTimes[reason] = now
+	end
 	-- in busy contested zones, plain sightings share one alert every few seconds
 	if not strong then
 		if now - (W.lastSpotted or 0) < 6 then return end
 		W.lastSpotted = now
 	end
 	e.alerted = now
-	if strong then e.lastStrong = now end
+
 	Sound(strong)
 	Flash(strong)
 	ns:Fire("HOSTILE", e, reason)
@@ -118,7 +122,8 @@ end
 local Secret = ns.Secret
 
 local function IsHostilePlayer(unit)
-	if not UnitExists(unit) then return false end
+	local exists = UnitExists(unit)
+	if Secret(exists) or not exists then return false end
 	local isPlayer, canHit, canBeHit, dead = UnitIsPlayer(unit), UnitCanAttack("player", unit), UnitCanAttack(unit, "player"), UnitIsDeadOrGhost(unit)
 	if Secret(isPlayer, canHit, canBeHit, dead) then return false end
 	return isPlayer and canHit and canBeHit and not dead
@@ -133,7 +138,7 @@ local function CheckUnit(unit)
 	local e = Note(guid, name, classFile, className, level, unit)
 	if not e then return end
 	local targeting = UnitIsUnit(unit .. "target", "player")
-	if Secret(targeting) then targeting = e.targeting or false end
+	if Secret(targeting) then targeting = false end
 	if targeting and not e.targeting then
 		e.targeting = true
 		Alert(e, "targeting")
@@ -158,12 +163,14 @@ local function PlateRemoved(unit)
 	local e = W.seen[guid]
 	if not e or not STEALTHY[e.classFile] then return end
 	if GetTime() - e.t > 3 then return end
-	if UnitExists(unit) then
+	local exists = UnitExists(unit)
+	if not Secret(exists) and exists then
 		local dead = UnitIsDeadOrGhost(unit)
 		if Secret(dead) or dead then return end
 	end
 	e.stealth = true
 	e.t = GetTime()
+	e.targeting = false
 	Alert(e, "stealth")
 end
 
@@ -184,14 +191,39 @@ ns:On("UNIT_TARGET", function(_, unit)
 	end
 end)
 
-ns:Listen("COMBAT_START", function()
-	if not ns.fish.mode then return end
-	-- if a hostile was targeting us a moment ago, name them as the attacker
-	for _, e in ipairs(W:Recent(10)) do
-		if e.targeting then Alert(e, "attack") break end
+-- A player targeting us in combat is evidence, never proof of a kill.
+function W:CheckCombat()
+	if not self:Active() or not ns.fish.mode or self.suspect then return end
+	local candidate
+	for _, e in ipairs(self:Recent(10)) do
+		local u = e.source
+		if e.targeting and u and u ~= "net" and IsHostilePlayer(u) then
+			local guid, target, fighting = UnitGUID(u), UnitIsUnit(u .. "target", "player"), UnitAffectingCombat(u)
+			if not Secret(guid, target, fighting) and guid == e.guid and target and fighting then
+				if candidate then return end
+				candidate = e
+			end
+		end
 	end
+	if candidate then
+		self.suspect = { entry = candidate, at = GetTime(), map = ns.api.MapID() }
+		Alert(candidate, "attack")
+	end
+end
+
+ns:Listen("COMBAT_START", function()
+	W.suspect = nil
+	if not ns.fish.mode then return end
 	ns:Fire("UNDER_ATTACK")
-	if ns.db.watch then Sound(true) Flash(true) end
+	W:CheckCombat()
+	if ns.db.watch and not W.suspect then Sound(true) Flash(true) end
+end)
+ns:Listen("COMBAT_END", function()
+	local last = W.suspect
+	C_Timer.After(1, function() if last == W.suspect then W.suspect = nil end end)
+end)
+ns:On("UNIT_TARGET", function(_, unit)
+	if W:Active() and InCombatLockdown() and unit and unit:find("^nameplate") then W:CheckCombat() end
 end)
 
 ns:Listen("FISHING_MODE", function(on)

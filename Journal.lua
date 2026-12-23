@@ -283,7 +283,6 @@ local function RecordsView()
 	}
 end
 
-local PlanView, PvPView, TrophyView
 
 local function ClassColor(classFile)
 	local c = classFile and (CUSTOM_CLASS_COLORS or RAID_CLASS_COLORS or {})[classFile]
@@ -294,7 +293,7 @@ end
 J.planGoal, J.planMinutes = "gold", 30
 local PLAN_TIMES = { 15, 30, 60, 120 }
 
-function PlanView()
+local function PlanView()
 	local list = { Header("Trip Planner: ranked from your own fishing and today's prices") }
 	local goalName = J.planGoal == "gold" and "Gold" or "Skill"
 	list[#list + 1] = {
@@ -348,7 +347,7 @@ function PlanView()
 	return list
 end
 
-function PvPView()
+local function PvPView()
 	local list = { Header("Danger Map") }
 	local level = ns.pvp:DangerLevel()
 	local label = ({ high = "|cffff4040High|r", medium = "|cffffa040Medium|r", low = "|cff40ff70Low|r" })[level or "low"] or "unknown"
@@ -365,9 +364,9 @@ function PvPView()
 		list[#list + 1] = {
 			icon = "Interface\\TargetingFrame\\UI-TargetingFrame-Skull",
 			text = "|cff" .. ClassColor(n.classFile) .. e.name .. "|r  |cff8090a0" .. (n.class or "") .. " " .. lvl .. "|r",
-			sub = string.format("killed you %d, attacked you %d, seen %d times   last seen %s%s",
+			sub = string.format("near deaths %d, suspected attacks %d, seen %d times   last seen %s%s",
 				n.kills or 0, n.attacks or 0, n.seen or 0, date("%b %d %H:%M", n.lastSeen or time()), n.zone and (" in " .. n.zone) or ""),
-			right = (n.kills or 0) > 0 and ("|cffff4040" .. n.kills .. " kill" .. (n.kills == 1 and "" or "s") .. "|r") or "",
+			right = (n.kills or 0) > 0 and ("|cffff4040" .. n.kills .. " death" .. (n.kills == 1 and "" or "s") .. "|r") or "",
 			tip = "Shift-click to forgive and remove from your list",
 			onClick = function()
 				if IsShiftKeyDown() then ns.pvp:Forgive(e.name) J:Show("pvp") end
@@ -375,12 +374,12 @@ function PvPView()
 		}
 	end
 	if #nem == 0 then
-		list[#list + 1] = { icon = false, text = "|cff8090a0Nobody yet. Players who attack or kill you while you fish end up here.|r" }
+		list[#list + 1] = { icon = false, text = "|cff8090a0Nobody yet. Suspected attackers while you fish end up here.|r" }
 	end
 	return list
 end
 
-function TrophyView()
+local function TrophyView()
 	local trophies = ns.db.trophyList or {}
 	local list = { Header(string.format("Trophy Wall (%d)", #trophies)) }
 	for _, t in ipairs(trophies) do

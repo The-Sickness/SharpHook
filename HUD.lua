@@ -93,7 +93,7 @@ local function Hex(r, g, b)
 end
 
 local function ClassColor(classFile)
-	local c = classFile and (CUSTOM_CLASS_COLORS or RAID_CLASS_COLORS)[classFile]
+	local c = classFile and (CUSTOM_CLASS_COLORS or RAID_CLASS_COLORS or {})[classFile]
 	if c then return c.r, c.g, c.b end
 	return 1, 0.3, 0.3
 end
@@ -882,7 +882,7 @@ ns:Listen("HOSTILE", function(e, reason)
 	elseif reason == "stealth" then
 		Warn(name .. lvl .. " dropped out of sight near you. Stealth?")
 	elseif reason == "attack" then
-		Warn(name .. lvl .. " is attacking you!")
+		Warn(name .. lvl .. " may be attacking you!")
 	else
 		Warn("Hostile nearby: " .. name .. " " .. (e.class or "") .. lvl)
 	end

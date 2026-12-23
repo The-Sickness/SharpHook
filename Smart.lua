@@ -96,7 +96,7 @@ local MIN_SECONDS = 300 -- a zone needs 5 minutes of fishing to be planned
 -- goal = "gold" or "skill"; minutes = trip length. Returns ranked list and
 -- how many zones lack enough data.
 function M:Plan(goal, minutes)
-	local base = ns.fish:GetSkill()
+	local base, cap = ns.fish:GetSkill()
 	local perPoint = D.CatchesPerPoint(base)
 	local here = ns.ZoneKey()
 	local list, thin = {}, 0
@@ -114,7 +114,7 @@ function M:Plan(goal, minutes)
 				zone = zone, here = zone == here, hours = hours, status = status, escape = escape,
 				fish = fph * minutes / 60,
 				gold = gph * minutes / 60,
-				points = (status == "junk") and 0 or (fph * minutes / 60) / perPoint,
+				points = (status == "junk") and 0 or math.min(math.max(0, cap - base), (fph * minutes / 60) / perPoint),
 			}
 			entry.score = goal == "gold" and entry.gold or entry.points
 			list[#list + 1] = entry
@@ -123,7 +123,10 @@ function M:Plan(goal, minutes)
 		end
 	end
 	table.sort(list, function(a, b)
-		if a.score == b.score then return a.here end
+		if a.score == b.score then
+			if a.here ~= b.here then return a.here end
+			return a.zone < b.zone
+		end
 		return a.score > b.score
 	end)
 	return list, thin
@@ -165,12 +168,12 @@ local function LureUsed()
 	if used then c.lureCost = (c.lureCost or 0) + ns.prices:Get(used) end
 end
 
-local function OnTick()
+local function OnTick(dt)
 	local on = ns.fish:LureActive() and true or false
 	if on and not lureWasOn then LureUsed() end
 	lureWasOn = on
 	local b = Bucket(ns.ZoneKey(), on)
-	b.sec = b.sec + 1
+	b.sec = b.sec + (dt or 1)
 end
 
 local function Sum(dst, src)

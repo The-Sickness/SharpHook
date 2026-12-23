@@ -139,6 +139,7 @@ ns:Listen("LOGIN", function()
 end)
 
 ns:Listen("SESSION_END", OnSessionEnd)
+ns:Listen("SESSION_END", Break)
 ns:Listen("CATCH", OnCatch)
 ns:Listen("ESCAPE", Break)
 ns:Listen("MISSED", Break)

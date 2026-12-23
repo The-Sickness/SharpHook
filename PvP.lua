@@ -1,5 +1,5 @@
 -- SharpHook: PvP
--- Nemesis List: remembers who attacked or killed you while you fished, and
+-- Nemesis List: records suspected combat encounters while you fished, and
 --   warns you when they come back.
 -- Danger Map: every sighting, attack and death leaves heat on the map; Pool Run
 --   steers around hot spots.
@@ -19,7 +19,7 @@ local NEMESIS_ALERT_GAP = 300 -- seconds between nemesis warnings for the same p
 local WEIGHT = { spotted = 1, targeting = 2, stealth = 2, attack = 4, death = 6, net = 0.5 }
 
 local function Safe(v)
-	if v == nil or ns.Secret(v) then return nil end
+	if ns.Secret(v) or v == nil then return nil end
 	return v
 end
 
@@ -152,8 +152,8 @@ local function CheckNemesis(e)
 	if lastNemesisAlert[name] and now - lastNemesisAlert[name] < NEMESIS_ALERT_GAP then return end
 	lastNemesisAlert[name] = now
 	local parts = {}
-	if n.kills > 0 then parts[#parts + 1] = string.format("killed you %d time%s", n.kills, n.kills == 1 and "" or "s") end
-	if n.attacks > 0 then parts[#parts + 1] = string.format("attacked you %d time%s", n.attacks, n.attacks == 1 and "" or "s") end
+	if n.kills > 0 then parts[#parts + 1] = string.format("near %d death%s", n.kills, n.kills == 1 and "" or "s") end
+	if n.attacks > 0 then parts[#parts + 1] = string.format("suspected attacks: %d", n.attacks) end
 	Warn("|cffff3030NEMESIS|r " .. ClassColored(name, n.classFile) .. " is back. " .. table.concat(parts, ", ") .. ".", true)
 	if ns.fun then ns.fun:Flash("nemesis") end
 	ns:Fire("NEMESIS", name, n)
@@ -184,24 +184,21 @@ local function OnHostile(e, reason)
 	end
 end
 
--- who killed you? the hostile who attacked or targeted you most recently
+-- Only associate a death with a recent, local fishing encounter.
 local function OnDeath()
+	local context = ns.watch.suspect
+	ns.watch.suspect = nil
+	if not context or not ns.db.watch or GetTime() - context.at > 20 then return end
 	local mapID, x, y = api.PlayerXY()
-	if mapID then P:AddDanger(mapID, x, y, "death") end
-	local best
-	for _, e in ipairs(ns.watch:Recent(30)) do
-		if e.source ~= "net" and Safe(e.name) and e.name ~= "?" then
-			local n = Nemesis(e.name)
-			local attacked = n and n.lastAttack and time() - n.lastAttack < 30
-			if attacked or e.targeting then best = e break end
-		end
-	end
-	if not best then return end
+	if not mapID or mapID ~= context.map then return end
+	local best = context.entry
+	if not Safe(best.name) or best.name == "?" then return end
+	P:AddDanger(mapID, x, y, "death")
 	local n = Nemesis(best.name, true)
 	UpdateInfo(n, best)
 	n.kills = n.kills + 1
 	n.lastKill = time()
-	ns:Print(string.format("%s added to your Nemesis List (%d kill%s).", ClassColored(best.name, n.classFile), n.kills, n.kills == 1 and "" or "s"))
+	ns:Print(string.format("%s nearby when you died (%d encounter%s).", ClassColored(best.name, n.classFile), n.kills, n.kills == 1 and "" or "s"))
 	ns:Fire("NEMESIS", best.name, n)
 end
 

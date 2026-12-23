@@ -145,6 +145,7 @@ function F:SaveNormalSet()
 		return ns:Print("Take the pole off and wear your normal gear first, then save.")
 	end
 	ns.cdb.normalSet = Snapshot()
+	ns.cdb.returnSet = nil
 	ns:Print("Normal set saved.")
 end
 
@@ -157,15 +158,16 @@ function F:ToFishing()
 		for s, id in pairs(ns.cdb.fishSet) do
 			if id and before[s] ~= id then normal[s] = before[s] end
 		end
-		ns.cdb.normalSet = normal
-		if EquipSet(ns.cdb.fishSet) > 0 then return true end
+		-- A two-handed pole also displaces slot 17, even if the saved slot was empty.
+		normal[16], normal[17] = before[16], before[17]
+		ns.cdb.returnSet = normal
+		local pole = ns.cdb.fishSet[16]
+		if pole and api.ItemCount(pole) > 0 and EquipSet(ns.cdb.fishSet) > 0 then return true end
 	end
 	if not self:IsPoleEquipped() then
 		local pole = self:FindPoleInBags()
 		if pole then
-			ns.cdb.normalSet = ns.cdb.normalSet or {}
-			ns.cdb.normalSet[16] = before[16]
-			ns.cdb.normalSet[17] = before[17]
+			ns.cdb.returnSet = { [16] = before[16], [17] = before[17] }
 			api.EquipItem(pole, 16)
 			return true
 		end
@@ -175,7 +177,7 @@ end
 
 function F:ToNormal()
 	if InCombatLockdown() then return ns:Print("Use the Fight key in combat; full gear swaps wait until combat ends.") end
-	local set = ns.cdb.normalSet
+	local set = ns.cdb.returnSet or ns.cdb.normalSet
 	if set and next(set) then
 		EquipSet(set)
 	elseif ns.cdb.weapons then
@@ -327,8 +329,12 @@ end
 
 local function CastPreClick(self, _, down)
 	if InCombatLockdown() then return end
-	if FiresNow(down) and not F:IsPoleEquipped() and ns.cdb.fishSet and ns.db.autoGear then
-		F:ToFishing()
+	if FiresNow(down) and not F:IsPoleEquipped() then
+		if ns.cdb.fishSet and ns.db.autoGear then
+			F:ToFishing()
+		else
+			ns.cdb.returnSet = ns.cdb.weapons
+		end
 	end
 	self:SetAttribute("macrotext", (F:BuildCastMacro()))
 end
@@ -583,10 +589,12 @@ local function CheckMode()
 	local pole = F:IsPoleEquipped()
 	if pole and not F.mode then
 		F.mode = true
+		if not ns.cdb.returnSet then ns.cdb.returnSet = ns.cdb.normalSet or ns.cdb.weapons end
 		ApplyCVars()
 		ns:Fire("FISHING_MODE", true)
 	elseif not pole and F.mode then
 		F.mode = false
+		ns.cdb.returnSet = nil
 		RestoreCVars()
 		ns:Fire("FISHING_MODE", false)
 	end

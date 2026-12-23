@@ -41,11 +41,23 @@ local function GuildChannel()
 	if ns.db.shareGuild and IsInGuild and IsInGuild() then return "GUILD" end
 end
 
+local pump = CreateFrame("Frame")
+pump:Hide()
+
+local function Allowed(channel, kind)
+	if not ns.db or not channel then return false end
+	if channel ~= GuildChannel() and channel ~= GroupChannel() then return false end
+	if kind == "C" then return ns.db.shareCatches end
+	if kind == "H" then return ns.db.lookoutShare end
+	return ns.db.pools
+end
+
 local function Queue(channel, msg)
-	if not channel then return end
+	if not Enabled() or not Allowed(channel, msg:sub(1, 1)) then return end
 	local q = queues[channel]
 	if #q >= QUEUE_MAX then return end
 	q[#q + 1] = msg
+	pump:Show()
 end
 
 local function Broadcast(msg)
@@ -53,18 +65,19 @@ local function Broadcast(msg)
 	Queue(GuildChannel(), msg)
 end
 
--- one message per channel every SEND_GAP seconds
-local pump = CreateFrame("Frame")
-pump:SetScript("OnUpdate", function()
-	if not Enabled() then return end
-	local now = GetTime()
+pump:SetScript("OnUpdate", function(self)
+	local now, busy = GetTime(), false
 	for channel, q in pairs(queues) do
 		if #q > 0 and now - lastSend[channel] >= SEND_GAP then
-			lastSend[channel] = now
 			local msg = table.remove(q, 1)
-			pcall(C_ChatInfo.SendAddonMessage, PREFIX, msg, channel)
+			if Allowed(channel, msg:sub(1, 1)) then
+				lastSend[channel] = now
+				pcall(C_ChatInfo.SendAddonMessage, PREFIX, msg, channel)
+			end
 		end
+		if #q > 0 then busy = true end
 	end
+	if not busy then self:Hide() end
 end)
 
 local function Coord(n)
@@ -96,7 +109,7 @@ function S:SendCatch(mapID, cx, cy, itemID, qty)
 end
 
 function S:Ask(mapID)
-	if not mapID then return end
+	if not mapID or mapID % 1 ~= 0 or not (GuildChannel() or GroupChannel()) then return end
 	if asked[mapID] and time() - asked[mapID] < ASK_EVERY then return end
 	asked[mapID] = time()
 	Queue(GuildChannel(), table.concat({ "Q", VERSION, mapID }, "|"))
@@ -108,7 +121,7 @@ local function ScheduleReply(mapID, channel)
 	if pendingReply[mapID] then return end
 	local list = ns.map:Pools(mapID)
 	local mine = {}
-	for _, p in ipairs(list) do mine[#mine + 1] = p end
+	for _, p in ipairs(list) do if p.src == "me" then mine[#mine + 1] = p end end
 	if #mine == 0 then return end
 	table.sort(mine, function(a, b) return (a.t or 0) > (b.t or 0) end)
 	local asking = time()
@@ -127,7 +140,7 @@ end
 -------------------------------------------------------------------------------
 local function Num(s, lo, hi)
 	local n = tonumber(s)
-	if not n or n ~= n then return end
+	if not n or n ~= n or math.abs(n) == math.huge then return end
 	if lo and n < lo then return end
 	if hi and n > hi then return end
 	return n
@@ -142,17 +155,19 @@ local function IsPoolName(name)
 end
 
 local function OnMessage(_, prefix, text, channel, sender)
-	if prefix ~= PREFIX then return end
+	if ns.Secret(prefix, channel) or prefix ~= PREFIX or not ns.db then return end
+	if channel ~= "GUILD" and channel ~= "PARTY" and channel ~= "RAID" then return end
+	if channel ~= GuildChannel() and channel ~= GroupChannel() then return end
 	if ns.Secret(text, sender) or type(text) ~= "string" or type(sender) ~= "string" then return end
 	local who = Ambiguate and Ambiguate(sender, "none") or sender
 	if who == UnitName("player") then return end
 	local kind, ver, a, b, c, d, e, f, g = strsplit("|", text)
 	if ver ~= VERSION then return end
 	local mapID = Num(a, 1)
-	if not mapID then return end
+	if not mapID or mapID % 1 ~= 0 then return end
 
 	if kind == "P" or kind == "R" then
-		if not (ns.db.shareGuild or ns.db.shareParty) then return end
+		if not ns.db.pools or not (ns.db.shareGuild or ns.db.shareParty) then return end
 		local x, y, name, when = Num(b, 0, 1), Num(c, 0, 1), d, Num(e, 0)
 		if not (x and y and IsPoolName(name)) then return end
 		if when and when > time() + 300 then when = time() end
@@ -162,7 +177,7 @@ local function OnMessage(_, prefix, text, channel, sender)
 	elseif kind == "C" then
 		if not ns.db.shareCatches then return end
 		local cx, cy, itemID, qty = Num(b, 0, 99), Num(c, 0, 99), Num(d, 1), Num(e, 1, 1000)
-		if not (cx and cy and itemID) then return end
+		if not (cx and cy and itemID and qty) or (cx % 1 + cy % 1 + itemID % 1 + qty % 1) ~= 0 then return end
 		ns.map:AddCatch(mapID, (cx + 0.5) / 100, (cy + 0.5) / 100, itemID, qty or 1, "shared")
 	elseif kind == "H" then
 		-- Lookout Network: a guild or party member's Watchtower spotted a hostile
@@ -171,7 +186,7 @@ local function OnMessage(_, prefix, text, channel, sender)
 		if not (x and y) or type(name) ~= "string" or #name == 0 or #name > 48 then return end
 		if type(classFile) ~= "string" or not classFile:match("^%u+$") then classFile = nil end
 		ns:Fire("NET_HOSTILE", { mapID = mapID, x = x, y = y, name = name, classFile = classFile, level = level, reason = reason, by = who })
-	elseif kind == "Q" then
+	elseif kind == "Q" and ns.db.pools then
 		if channel == "GUILD" or channel == "PARTY" or channel == "RAID" then
 			ScheduleReply(mapID, channel)
 		end
@@ -182,7 +197,7 @@ end
 -- Wiring
 -------------------------------------------------------------------------------
 local function AskHere()
-	if not (ns.db.shareGuild or ns.db.shareParty) then return end
+	if not ns.db.pools or not (ns.db.shareGuild or ns.db.shareParty) then return end
 	S:Ask(api.MapID())
 end
 
