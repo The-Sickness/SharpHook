@@ -838,6 +838,7 @@ ns:Listen("THEME", function() if win and win:IsShown() then O:Refresh() end end)
 -- Slash commands
 -------------------------------------------------------------------------------
 local HELP = {
+	"|cffffffff/sh guide|r encyclopedia and collection",
 	"|cffffffff/sh goals|r contracts and achievements",
 	"|cffffffff/sh goal|r catch, minutes, value, skill or item + amount (then item ID)",
 	"|cffffffff/sh dock|r return all panels to Compact",
@@ -876,6 +877,9 @@ SlashCmdList.SHARPHOOK = function(msg)
 	local cmd, arg = (msg or ""):lower():match("^%s*(%S*)%s*(.-)%s*$")
 	if cmd == "" then
 		ns.hud:Toggle()
+	elseif cmd == "guide" or cmd == "collection" or cmd == "encyclopedia" then
+		ns.guide.selected=nil
+		ns.journal:Show("guide",true)
 	elseif cmd == "goals" or cmd == "contracts" or cmd == "achievements" then
 		ns.journal:Show("goals")
 	elseif cmd == "goal" then

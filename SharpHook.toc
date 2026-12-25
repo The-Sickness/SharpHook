@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: |cff33ccffSharp|rHook
-## Notes: One key fishing for WoW Forever with a PvP Watchtower, Nemesis List, Danger Map, Lookout Network, Trip Planner, Lure Coach and more.
+## Notes: One-key fishing for WoW Forever with detachable HUD panels, a fishing guide, contracts, collection tracking, Pool Run and Watchtower.
 ## Author: Sharpedge_Gaming
-## Version: 2.3.0
+## Version: 2.4.0
 ## IconTexture: Interface\Icons\Trade_Fishing
 ## SavedVariables: SharpHookDB
 ## SavedVariablesPerCharacter: SharpHookCharDB
@@ -24,6 +24,7 @@ Fun.lua
 Supplies.lua
 Panels.lua
 Goals.lua
+Guide.lua
 HUD.lua
 Journal.lua
 Options.lua

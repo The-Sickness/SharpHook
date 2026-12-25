@@ -273,7 +273,7 @@ function M:RefreshWorldMap()
 	if banner then
 		if M.focus then
 			local name = api.ItemInfo(M.focus) or ("item " .. M.focus)
-			banner.text:SetText("|cffff9933Where you've caught|r |cffffffff" .. name .. "|r")
+			banner.text:SetText("|cffff9933Recorded spots for|r |cffffffff" .. name .. "|r")
 			banner:Show()
 		else
 			banner:Hide()

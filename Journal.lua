@@ -454,6 +454,7 @@ local TABS = {
 	{ key = "trophies", label = "Trophies" },
 	{ key = "records", label = "Records" },
 	{ key = "goals", label = "Goals" },
+	{ key = "guide", label = "Guide" },
 }
 
 local WIDTH = 660
@@ -523,12 +524,14 @@ local function Build()
 		b.text:SetText(t.label)
 		b:SetScript("OnClick", function()
 			if t.key == "zone" then J.zone = nil end
+			if t.key == "guide" then ns.guide.selected=nil end
 			J:Show(t.key)
 		end)
 		b.key = t.key
 		tabs[i] = b
 	end
 
+	ns.guide:Controls(frame)
 	local tools = CreateFrame("Frame", nil, frame)
 	frame.tools = tools
 	tools:SetSize(634,28)
@@ -592,14 +595,17 @@ local function Build()
 	frame:Hide()
 end
 
-function J:Show(tab)
+function J:Show(tab, resetList)
 	if not frame then Build() end
-	local reset = (tab ~= nil and tab ~= J.tab) or not frame:IsShown() or tab == "zone"
+	local reset = resetList or (tab ~= nil and tab ~= J.tab) or not frame:IsShown() or tab == "zone"
 	J.tab = tab or J.tab
 	local fish = J.tab == "fish"
 	frame.tools:SetShown(fish)
 	if not fish then frame.tools.search:ClearFocus() end
-	scroll:SetPoint("TOPLEFT", 12, fish and -104 or -74)
+	local guide = J.tab=="guide" and not ns.guide.selected
+	ns.guide.bar:SetShown(guide)
+	if not guide then ns.guide.bar.search:ClearFocus() end
+	scroll:SetPoint("TOPLEFT", 12, (fish or guide) and -104 or -74)
 	for _, b in ipairs(tabs) do
 		local on = b.key == J.tab
 		b.line:SetShown(on)
@@ -608,6 +614,7 @@ function J:Show(tab)
 	local list
 	if J.tab == "zone" then list = ZoneView(J.zone)
 	elseif J.tab == "zones" then list = ZonesView()
+	elseif J.tab == "guide" then list = ns.guide:Rows()
 	elseif J.tab == "goals" then list = ns.goals:Rows()
 	elseif J.tab == "fish" then list = FishView()
 	elseif J.tab == "pools" then list = PoolsView()
@@ -631,11 +638,12 @@ end)
 
 
 ns:On("GET_ITEM_INFO_RECEIVED", function(_, id, success)
-	if success and frame and frame:IsShown() and J.tab == "fish" and ns.db.fish[id] and not J.refreshPending then
+	if not success or not frame or not frame:IsShown() or J.refreshPending then return end
+	if (J.tab=="fish" and ns.db.fish[id]) or (J.tab=="guide" and ns.guide.index[id]) then
 		J.refreshPending = true
 		C_Timer.After(.15, function()
 			J.refreshPending = nil
-			if frame:IsShown() and J.tab == "fish" then J:Show() end
+			if frame:IsShown() and (J.tab=="fish" or J.tab=="guide") then J:Show() end
 		end)
 	end
 end)
