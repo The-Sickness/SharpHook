@@ -203,19 +203,57 @@ local function ZonesView()
 	return list
 end
 
+local query, filter, order = "", 1, 1
+local filters = { "All catches", "This zone", "Notable", "Rare+", "This session", "Favorites" }
+local orders = { "Quantity", "Name", "Unit value", "Last catch" }
 local function FishView()
-	local list = {}
-	local fish, total = {}, 0
-	for id, e in pairs(ns.db.fish) do fish[#fish + 1] = { id = id, e = e } total = total + e.n end
-	table.sort(fish, function(a, b) return a.e.n > b.e.n end)
-	list[#list + 1] = Header(string.format("%d different catches, %d total. Click a fish to see where it's caught.", #fish, total))
+	local list, fish, total = {}, {}, 0
+	local here, session = ns.ZoneKey(), ns.tracker:Session()
+	for id, e in pairs(ns.db.fish) do
+		local name, _, quality = api.ItemInfo(id)
+		name = name or ("Item " .. id)
+		local match = name:lower():find(query, 1, true) or tostring(id):find(query, 1, true)
+		if not match then
+			for zone in pairs(e.zones or {}) do
+				if zone:lower():find(query, 1, true) then match = true break end
+			end
+		end
+		local show = filter == 1 or (filter == 2 and (e.zones or {})[here])
+			or (filter == 3 and (D.notable[id] or (quality or 0) >= 2))
+			or (filter == 4 and (quality or 0) >= 3)
+			or (filter == 5 and session.items[id]) or (filter == 6 and e.favorite)
+		if match and show then
+			local key = e.n
+			if order == 2 then key = name:lower()
+			elseif order == 3 then key = ns.prices:Get(id)
+			elseif order == 4 then key = e.last or e.first or 0 end
+			fish[#fish + 1] = { id = id, e = e, key = key }
+			total = total + e.n
+		end
+	end
+	table.sort(fish, function(a,b)
+		if a.key == b.key then return a.id < b.id end
+		if order == 2 then return a.key < b.key end
+		return a.key > b.key
+	end)
+	list[1] = Header(string.format("%d matches, %d lifetime items. Click for map. Shift-click to star.", #fish, total))
+	if #fish == 0 then list[2] = Header("No matches. Try another name, zone or filter.") end
 	for _, f in ipairs(fish) do
 		local bestZone, bestN = nil, 0
 		for zone, n in pairs(f.e.zones or {}) do
 			if n > bestN then bestZone, bestN = zone, n end
 		end
 		local sub = string.format("first %s%s", date("%b %d", f.e.first or time()), bestZone and ("  best: " .. bestZone) or "")
-		list[#list + 1] = ItemRow(f.id, f.e.n, total, sub)
+		local row = ItemRow(f.id, f.e.n, total, sub)
+		if f.e.favorite then row.text = "|cffffcf55*|r " .. row.text end
+		local map = row.onClick
+		row.onClick = function()
+			if IsShiftKeyDown() then
+				f.e.favorite = not f.e.favorite
+				J:Show()
+			elseif map then map() end
+		end
+		list[#list + 1] = row
 	end
 	return list
 end
@@ -283,7 +321,6 @@ local function RecordsView()
 	}
 end
 
-local PlanView, PvPView, TrophyView
 
 local function ClassColor(classFile)
 	local c = classFile and (CUSTOM_CLASS_COLORS or RAID_CLASS_COLORS or {})[classFile]
@@ -294,7 +331,7 @@ end
 J.planGoal, J.planMinutes = "gold", 30
 local PLAN_TIMES = { 15, 30, 60, 120 }
 
-function PlanView()
+local function PlanView()
 	local list = { Header("Trip Planner: ranked from your own fishing and today's prices") }
 	local goalName = J.planGoal == "gold" and "Gold" or "Skill"
 	list[#list + 1] = {
@@ -348,7 +385,7 @@ function PlanView()
 	return list
 end
 
-function PvPView()
+local function PvPView()
 	local list = { Header("Danger Map") }
 	local level = ns.pvp:DangerLevel()
 	local label = ({ high = "|cffff4040High|r", medium = "|cffffa040Medium|r", low = "|cff40ff70Low|r" })[level or "low"] or "unknown"
@@ -365,9 +402,9 @@ function PvPView()
 		list[#list + 1] = {
 			icon = "Interface\\TargetingFrame\\UI-TargetingFrame-Skull",
 			text = "|cff" .. ClassColor(n.classFile) .. e.name .. "|r  |cff8090a0" .. (n.class or "") .. " " .. lvl .. "|r",
-			sub = string.format("killed you %d, attacked you %d, seen %d times   last seen %s%s",
+			sub = string.format("near deaths %d, suspected attacks %d, seen %d times   last seen %s%s",
 				n.kills or 0, n.attacks or 0, n.seen or 0, date("%b %d %H:%M", n.lastSeen or time()), n.zone and (" in " .. n.zone) or ""),
-			right = (n.kills or 0) > 0 and ("|cffff4040" .. n.kills .. " kill" .. (n.kills == 1 and "" or "s") .. "|r") or "",
+			right = (n.kills or 0) > 0 and ("|cffff4040" .. n.kills .. " death" .. (n.kills == 1 and "" or "s") .. "|r") or "",
 			tip = "Shift-click to forgive and remove from your list",
 			onClick = function()
 				if IsShiftKeyDown() then ns.pvp:Forgive(e.name) J:Show("pvp") end
@@ -375,12 +412,12 @@ function PvPView()
 		}
 	end
 	if #nem == 0 then
-		list[#list + 1] = { icon = false, text = "|cff8090a0Nobody yet. Players who attack or kill you while you fish end up here.|r" }
+		list[#list + 1] = { icon = false, text = "|cff8090a0Nobody yet. Suspected attackers while you fish end up here.|r" }
 	end
 	return list
 end
 
-function TrophyView()
+local function TrophyView()
 	local trophies = ns.db.trophyList or {}
 	local list = { Header(string.format("Trophy Wall (%d)", #trophies)) }
 	for _, t in ipairs(trophies) do
@@ -490,6 +527,59 @@ local function Build()
 		tabs[i] = b
 	end
 
+	local tools = CreateFrame("Frame", nil, frame)
+	frame.tools = tools
+	tools:SetSize(634,28)
+	tools:SetPoint("TOPLEFT",12,-70)
+	local label = Text(tools,11)
+	label:SetPoint("LEFT",0,0)
+	label:SetText("Fish / zone")
+	local search = CreateFrame("EditBox", "SharpHookFishSearch", tools, "InputBoxTemplate")
+	tools.search = search
+	search:SetSize(164,23)
+	search:SetPoint("LEFT",76,0)
+	search:SetAutoFocus(false)
+	search:SetMaxLetters(64)
+	local function RefreshList()
+		if not scroll then return end
+		scroll:SetVerticalScroll(0)
+		J:Show("fish")
+	end
+	search:SetScript("OnTextChanged",function(self)
+		query = self:GetText():lower()
+		if frame:IsShown() and J.tab == "fish" then RefreshList() end
+	end)
+	search:SetScript("OnEscapePressed",function(self) self:ClearFocus() end)
+	search:SetScript("OnEnterPressed",function(self) self:ClearFocus() end)
+	local function Control(x,w,label)
+		local b = CreateFrame("Button",nil,tools,"UIPanelButtonTemplate")
+		b:SetPoint("LEFT",x,0)
+		b:SetSize(w,24)
+		b:SetText(label)
+		return b
+	end
+	local by = Control(250,130,filters[1])
+	local sort = Control(385,156,"Sort: " .. orders[1])
+	tools.by, tools.sort = by, sort
+	by:SetScript("OnClick",function()
+		filter = filter % #filters + 1
+		by:SetText(filters[filter])
+		RefreshList()
+	end)
+	sort:SetScript("OnClick",function()
+		order = order % #orders + 1
+		sort:SetText("Sort: " .. orders[order])
+		RefreshList()
+	end)
+	Control(546,80,"Clear"):SetScript("OnClick",function()
+		filter, order, query = 1, 1, ""
+		by:SetText(filters[1])
+		sort:SetText("Sort: " .. orders[1])
+		search:SetText("")
+		search:ClearFocus()
+		RefreshList()
+	end)
+
 	scroll = CreateFrame("ScrollFrame", "SharpHookJournalScroll", frame, "UIPanelScrollFrameTemplate")
 	scroll:SetPoint("TOPLEFT", 12, -74)
 	scroll:SetPoint("BOTTOMRIGHT", -32, 12)
@@ -504,6 +594,10 @@ function J:Show(tab)
 	if not frame then Build() end
 	local reset = (tab ~= nil and tab ~= J.tab) or not frame:IsShown() or tab == "zone"
 	J.tab = tab or J.tab
+	local fish = J.tab == "fish"
+	frame.tools:SetShown(fish)
+	if not fish then frame.tools.search:ClearFocus() end
+	scroll:SetPoint("TOPLEFT", 12, fish and -104 or -74)
 	for _, b in ipairs(tabs) do
 		local on = b.key == J.tab
 		b.line:SetShown(on)
@@ -530,4 +624,15 @@ function SharpHook_ToggleJournal() J:Toggle() end
 
 ns:Listen("STATS", function()
 	if frame and frame:IsShown() and J.tab ~= "pools" then J:Show() end
+end)
+
+
+ns:On("GET_ITEM_INFO_RECEIVED", function(_, id, success)
+	if success and frame and frame:IsShown() and J.tab == "fish" and ns.db.fish[id] and not J.refreshPending then
+		J.refreshPending = true
+		C_Timer.After(.15, function()
+			J.refreshPending = nil
+			if frame:IsShown() and J.tab == "fish" then J:Show() end
+		end)
+	end
 end)

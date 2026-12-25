@@ -455,16 +455,12 @@ ns:Listen("LOGIN", function()
 		for _, p in ipairs(list) do p.src = p.src or "me" end
 	end
 	BuildWorldMap()
-	local acc = 0
-	local ticker = CreateFrame("Frame")
-	ticker:SetScript("OnUpdate", function(_, elapsed)
-		acc = acc + elapsed
-		if acc < 0.1 then return end
-		acc = 0
-		M:RefreshMinimap()
+	C_Timer.NewTicker(0.2, function()
+		if ns.db.minimapPins or mmUsed > 0 then M:RefreshMinimap() end
 	end)
 end)
 
+ns:Listen("POOLS_CHANGED", function() M:RefreshMinimap() end)
 ns:Listen("POOL", function() lastMap = nil end)
 ns:Listen("POOLS_CHANGED", function() lastMap = nil end)
 ns:Listen("DANGER_CHANGED", function() lastMap = nil end)

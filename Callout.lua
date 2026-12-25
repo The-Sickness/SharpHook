@@ -24,7 +24,7 @@ local function Send(msg, chatType, channel)
 end
 
 local function Safe(v)
-	if v == nil or ns.Secret(v) then return nil end
+	if ns.Secret(v) or v == nil then return nil end
 	return v
 end
 

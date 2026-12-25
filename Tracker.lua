@@ -7,7 +7,31 @@ local T = {}
 ns.tracker = T
 
 local session
-local castCounted = false
+local castCounted = true
+local pending, hover, castPool = {}, nil, nil
+local clock
+local function Tick()
+	local s, now = session, GetTime()
+	if not s or not clock then return end
+	local stop = s.lastActive + (ns.db.idleSeconds or 60)
+	local dt = math.max(0, math.min(now, stop) - clock)
+	clock = now < stop and now or nil
+	if dt <= 0 then return end
+	s.active = s.active + dt
+	ns.db.lifetime.seconds = ns.db.lifetime.seconds + dt
+	local z = T:ZoneData()
+	z.seconds = (z.seconds or 0) + dt
+	s.curve[math.floor(s.active / 60)] = s.catches
+	ns:Fire("FISH_TICK", dt)
+end
+
+local function Activity()
+	Tick()
+	session.lastActive = GetTime()
+	if ns.fish.mode then clock = session.lastActive end
+end
+
+function T:IsActive() return clock ~= nil end
 local lastSkill
 local lastGetawaySkill
 
@@ -15,6 +39,8 @@ local lastGetawaySkill
 -- Session
 -------------------------------------------------------------------------------
 local function NewSession()
+	Tick()
+	clock, pending, castPool, castCounted, T.looting = nil, {}, nil, true, false
 	local _, base = ns.fish:EffectiveSkill()
 	-- let Race Your Best and others close out the previous session
 	if session and session.casts > 0 then ns:Fire("SESSION_END", session) end
@@ -89,8 +115,7 @@ end
 
 function T:AvgBite()
 	local s = self:Session()
-	if s.catches == 0 then return 0 end
-	return s.biteTotal / s.catches
+	return s.biteTotal / math.max(1, s.bites or 0)
 end
 
 -------------------------------------------------------------------------------
@@ -155,7 +180,7 @@ local function CheckSkill()
 		ns.cdb.skillObs = nil -- 1.2.6 and older stored raw counts; replaced by ratios
 		ns.cdb.catchesSinceSkill = 0
 		if ns.db.skillAlert then
-			PlaySound(SOUNDKIT and SOUNDKIT.IG_QUEST_LOG_ABANDON_QUEST or 846)
+			ns.Play("skill", 846)
 			ns:Fire("TOAST", "Fishing " .. base, "Skill up", D.FISHING_ICON, { 0.2, 0.8, 1 })
 		end
 		ns:Fire("STATS")
@@ -212,6 +237,7 @@ local function RecordItem(itemID, qty)
 		db.fish[itemID] = entry
 	end
 	entry.n = entry.n + qty
+	entry.last = time()
 	entry.zones[zone] = (entry.zones[zone] or 0) + qty
 
 	local name, _, quality, _, _, _, _, _, _, icon = api.ItemInfo(itemID)
@@ -229,42 +255,49 @@ local function RecordItem(itemID, qty)
 	ns:Fire("CATCH_ITEM", itemID, qty, quality, isNew)
 	if isNew and db.newFishAlert then
 		ns:Fire("TOAST", name or ("Item " .. itemID), "New in your journal", icon, { 0.4, 1, 0.4 })
-		PlaySound(SOUNDKIT and SOUNDKIT.UI_EPICLOOT_TOAST or 31578)
+		ns.Play("discovery", 31578)
 	elseif db.rareAlert and ((quality and quality >= 2) or D.notable[itemID]) then
 		ns:Fire("TOAST", name or ("Item " .. itemID), "Notable catch", icon, { 1, 0.82, 0 })
-		PlaySound(SOUNDKIT and SOUNDKIT.RAID_WARNING or 8959)
+		ns.Play("rare", 8959)
 	end
 end
 
+-- Count successful hooks separately from items actually collected.
 local function OnLoot()
-	if not IsFishingLoot or not IsFishingLoot() then return end
+	local fishing = IsFishingLoot and IsFishingLoot()
+	if ns.Secret(fishing) or not fishing then return end
+	if castCounted and not T.looting then return end
+	for i = 1, GetNumLootItems() do
+		local link = GetLootSlotLink(i)
+		if not ns.Secret(link) and link then
+			local id = tonumber(link:match("item:(%d+)"))
+			local _, _, qty = GetLootSlotInfo(i)
+			if ns.Secret(qty) or type(qty) ~= "number" then qty = 1 end
+			if id then pending[i] = { id, qty } end
+		end
+	end
 	if castCounted then return end
+	T.looting = true
 	castCounted = true
+	Activity()
 	local s = T:Session()
 	s.catches = s.catches + 1
 	ns.db.lifetime.catches = ns.db.lifetime.catches + 1
 	ns.cdb.catchesSinceSkill = (ns.cdb.catchesSinceSkill or 0) + 1
 	local bite = GetTime() - (ns.fish.channelStart or GetTime())
-	if bite > 0 and bite < 31 then s.biteTotal = s.biteTotal + bite end
+	if bite > 0 and bite < 31 then
+		s.biteTotal = s.biteTotal + bite
+		s.bites = (s.bites or 0) + 1
+	end
 
 	local z = T:ZoneData()
 	z.catches = z.catches + 1
 
-	-- hovered a pool in the last two minutes and caught something: you fished it
-	if T.lastPoolName and T.RecordPool and GetTime() - (T.lastHoverTime or 0) < 120 then
-		local fished = T.RecordPool(T.lastPoolName, true)
-		if fished then fished.fishedAt = time() end
+	-- Consume only the sighting associated with this cast.
+	if castPool and castPool.map == api.MapID() then
+		castPool.pool.fishedAt = time()
 	end
-
-	for i = 1, GetNumLootItems() do
-		local link = GetLootSlotLink(i)
-		if link and not ns.Secret(link) then
-			local id = tonumber(link:match("item:(%d+)"))
-			local _, _, qty = GetLootSlotInfo(i)
-			if ns.Secret(qty) or type(qty) ~= "number" then qty = 1 end
-			if id then RecordItem(id, qty or 1) end
-		end
-	end
+	castPool = nil
 
 	if s.active > 600 and s.catches >= 20 then
 		local fph = T:FishPerHour()
@@ -279,6 +312,11 @@ local ESCAPED = ERR_FISH_ESCAPED or "Your fish got away!"
 local NOT_HOOKED = ERR_FISH_NOT_HOOKED or "No fish are hooked."
 
 local function OnError(_, _, message)
+	if ns.Secret(message) or castCounted then return end
+	if message == ESCAPED or message == NOT_HOOKED then
+		castCounted, castPool = true, nil
+		Activity()
+	end
 	if message == ESCAPED then
 		local s = T:Session()
 		s.getaways = s.getaways + 1
@@ -309,23 +347,22 @@ local function IsPoolName(text)
 	return false
 end
 
-local lastPoolName, lastPoolTime, lastHoverTime = nil, 0, 0
-local function RecordPool(name, force)
+local function RecordPool(name)
 	if not ns.db.pools then return end
+	local map, x, y = api.PlayerXY()
+	if not map then return end
 	local now = GetTime()
-	lastHoverTime = now
-	T.lastPoolName, T.lastHoverTime = name, now
-	if not force and name == lastPoolName and now - lastPoolTime < 5 then return end
-	lastPoolName, lastPoolTime = name, now
-	local mapID, x, y = api.PlayerXY()
-	if not mapID then return end
-	-- stored at your position: you're within casting range of it
-	local p, isNew = ns.map:AddPool(mapID, x, y, name, "me")
-	if p then ns:Fire("POOL", p, mapID, isNew, "me") end
-	return p
+	if hover and hover.map == map and hover.pool.name == name and now - hover.at < 5
+		and ns.map:Yards(map, x, y, hover.x, hover.y) < 10 then
+		hover.at = now
+	else
+		local p, fresh = ns.map:AddPool(map, x, y, name, "me")
+		if not p then return end
+		hover = { map = map, x = x, y = y, at = now, pool = p }
+		ns:Fire("POOL", p, map, fresh, "me")
+	end
+	if ns.fish.lineOut and not castCounted then castPool, hover = hover, nil end
 end
-
-T.RecordPool = RecordPool
 
 local function CheckTooltip(tt)
 	if not ns.db or not ns.db.pools then return end
@@ -370,16 +407,25 @@ end
 -- Wiring
 -------------------------------------------------------------------------------
 ns:Listen("CAST", function()
-	castCounted = false
 	local s = T:Session()
 	if GetTime() - (s.lastActive or 0) > 1800 and s.casts > 0 then s = NewSession() end
+	Activity()
+	castCounted, pending, T.looting, castPool = false, {}, false, nil
+	if hover and GetTime() - hover.at <= 15 then
+		local map, x, y = api.PlayerXY()
+		if map == hover.map and ns.map:Yards(map, x, y, hover.x, hover.y) <= 15 then castPool = hover end
+	end
+	hover = nil
 	s.casts = s.casts + 1
 	ns.db.lifetime.casts = ns.db.lifetime.casts + 1
 	ns:Fire("STATS")
 end)
 
 ns:Listen("FISHING_MODE", function(on)
-	if on then
+	if not on then
+		Tick()
+		clock, hover, castPool = nil, nil, nil
+	else
 		local s = T:Session()
 		if GetTime() - (s.lastActive or 0) > 1800 and s.casts > 0 then NewSession() end
 	end
@@ -394,23 +440,22 @@ ns:Listen("LOGIN", function()
 			if tt == GameTooltip then CheckTooltip(tt) end
 		end)
 	end
-	C_Timer.NewTicker(1, function()
-		if ns.fish.mode then
-			local s = T:Session()
-			s.active = s.active + 1
-			s.lastActive = GetTime()
-			ns.db.lifetime.seconds = ns.db.lifetime.seconds + 1
-			-- per zone fishing time (Trip Planner) and the pace curve (Race Your Best)
-			local z = T:ZoneData()
-			z.seconds = (z.seconds or 0) + 1
-			s.curve = s.curve or {}
-			s.curve[math.floor(s.active / 60)] = s.catches
-			ns:Fire("FISH_TICK")
-		end
-	end)
+	C_Timer.NewTicker(1, Tick)
 end)
 
+ns:On("LOOT_SLOT_CLEARED", function(_, slot)
+	if ns.Secret(slot) then return end
+	local item = pending[slot]
+	if item then
+		pending[slot] = nil
+		RecordItem(item[1], item[2])
+		ns:Fire("STATS")
+	end
+end)
+ns:On("LOOT_CLOSED", function() pending, T.looting = {}, false end)
+
 ns:On("PLAYER_LOGOUT", function()
+	Tick()
 	if session and session.casts > 0 then ns:Fire("SESSION_END", session) end
 end)
 

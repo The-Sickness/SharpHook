@@ -113,7 +113,7 @@ function api.PlayerXY()
 	local pos = C_Map.GetPlayerMapPosition(mapID, "player")
 	if not pos then return end
 	local x, y = pos:GetXY()
-	if not x or (x == 0 and y == 0) then return end
+	if ns.Secret(x,y) or not x or not y or (x == 0 and y == 0) then return end
 	return mapID, x, y
 end
 
@@ -132,8 +132,13 @@ end
 -- Saved variables
 -------------------------------------------------------------------------------
 local defaults = {
-	hud = { shown = true, locked = false, scale = 1, point = "CENTER", x = 320, y = -120, onlyFishing = true },
+	summary = true, bagAlert = true, lureAlert = true, bagLimit = 5, lureLimit = 2,
+	soundChannel = "Master",
+	sounds = { bags = "Alarm", lures = "Bell", rare = "Alarm", discovery = "Reward",
+		skill = "Chime", threat = "Alarm", spotted = "Bell", expired = "Off" },
+	hud = { layout = "compact", shown = true, locked = false, scale = 1, point = "CENTER", x = 320, y = -120, onlyFishing = true },
 	journalPos = nil,
+	idleSeconds = 60,
 	oneKey = true,
 	doubleClick = true,
 	autoLure = true,

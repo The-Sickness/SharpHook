@@ -96,7 +96,7 @@ local MIN_SECONDS = 300 -- a zone needs 5 minutes of fishing to be planned
 -- goal = "gold" or "skill"; minutes = trip length. Returns ranked list and
 -- how many zones lack enough data.
 function M:Plan(goal, minutes)
-	local base = ns.fish:GetSkill()
+	local base, cap = ns.fish:GetSkill()
 	local perPoint = D.CatchesPerPoint(base)
 	local here = ns.ZoneKey()
 	local list, thin = {}, 0
@@ -114,7 +114,7 @@ function M:Plan(goal, minutes)
 				zone = zone, here = zone == here, hours = hours, status = status, escape = escape,
 				fish = fph * minutes / 60,
 				gold = gph * minutes / 60,
-				points = (status == "junk") and 0 or (fph * minutes / 60) / perPoint,
+				points = (status == "junk") and 0 or math.min(math.max(0, cap - base), (fph * minutes / 60) / perPoint),
 			}
 			entry.score = goal == "gold" and entry.gold or entry.points
 			list[#list + 1] = entry
@@ -123,7 +123,10 @@ function M:Plan(goal, minutes)
 		end
 	end
 	table.sort(list, function(a, b)
-		if a.score == b.score then return a.here end
+		if a.score == b.score then
+			if a.here ~= b.here then return a.here end
+			return a.zone < b.zone
+		end
 		return a.score > b.score
 	end)
 	return list, thin
@@ -159,18 +162,25 @@ local function LureUsed()
 		if lureCounts[id] and now < lureCounts[id] then used = id end
 		lureCounts[id] = now
 	end
-	used = used or ns.fish:BestLure()
+	if not used then return end
 	local c = ns.db.coach
 	c.luresUsed = (c.luresUsed or 0) + 1
-	if used then c.lureCost = (c.lureCost or 0) + ns.prices:Get(used) end
+	local cost = ns.prices:Get(used)
+	c.lureCost = (c.lureCost or 0) + cost
+	local session = ns.tracker:Session()
+	session.lureCost = (session.lureCost or 0) + cost
 end
 
-local function OnTick()
+local function CheckLure()
 	local on = ns.fish:LureActive() and true or false
 	if on and not lureWasOn then LureUsed() end
 	lureWasOn = on
-	local b = Bucket(ns.ZoneKey(), on)
-	b.sec = b.sec + 1
+	return on
+end
+
+local function OnTick(dt)
+	local b = Bucket(ns.ZoneKey(), CheckLure())
+	b.sec = b.sec + (dt or 1)
 end
 
 local function Sum(dst, src)
@@ -231,6 +241,17 @@ ns:Listen("LOGIN", function()
 	lureWasOn = ns.fish:LureActive() and true or false
 end)
 
+ns:Listen("FISHING_MODE", function(on)
+	if on then
+		SnapshotLures()
+		lureWasOn = ns.fish:LureActive() and true or false
+	end
+end)
+ns:On("UNIT_INVENTORY_CHANGED", function(_, unit)
+	if unit == "player" and ns.db and ns.db.coach and ns.fish.mode then
+		C_Timer.After(.3, function() if ns.fish.mode then CheckLure() end end)
+	end
+end)
 ns:Listen("POOL", OnPool)
 ns:Listen("FISH_TICK", OnTick)
 ns:Listen("CATCH", function()
