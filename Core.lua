@@ -136,7 +136,7 @@ local defaults = {
 	soundChannel = "Master",
 	sounds = { bags = "Alarm", lures = "Bell", rare = "Alarm", discovery = "Reward",
 		skill = "Chime", threat = "Alarm", spotted = "Bell", expired = "Off" },
-	hud = { layout = "compact", shown = true, locked = false, scale = 1, point = "CENTER", x = 320, y = -120, onlyFishing = true },
+	hud = { activeTab = "Fishing", floating = {}, panelAlpha = 1, panelScale = 1, opacity = 1, layout = "compact", shown = true, locked = false, scale = 1, point = "CENTER", x = 320, y = -120, onlyFishing = true },
 	journalPos = nil,
 	idleSeconds = 60,
 	oneKey = true,

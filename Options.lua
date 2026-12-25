@@ -513,6 +513,9 @@ local tones = { "Off", "Bell", "Chime", "Reward", "Alarm" }
 local groups = {
 	looks = {
 		{ "hud.layout", "HUD layout", { "compact", "strip", "full" } },
+		{ "hud.opacity", "Main HUD opacity", { .45,.6,.75,.85,1 } },
+		{ "hud.panelAlpha", "Panel opacity", { .45,.6,.75,.85,1 } },
+		{ "hud.panelScale", "Detached panel scale", { .65,.75,.85,1,1.15,1.3,1.5,1.75,2 } },
 		{ "hud.scale", "HUD scale", { .5, .65, .75, .85, .9, 1, 1.1, 1.2, 1.35, 1.5, 1.75, 2 } },
 	},
 	tackle = {
@@ -585,7 +588,12 @@ local function ExtraControls(page, y, key)
 		y = y - 18
 		for _, row in ipairs(groups[key]) do y = Choice(page, y, row) end
 	end
-	if key == "lookout" then
+	if key == "looks" then
+		local reset = Button(page,178,24,"Dock all panels")
+		reset:SetPoint("TOPLEFT",18,y)
+		reset:SetScript("OnClick",function() ns.panels:Reset() end)
+		y = y - 32
+	elseif key == "lookout" then
 		local t = Label(page, FRIZ, 12, CREAM)
 		t:SetPoint("TOPLEFT",18,y-6)
 		t:SetText("Bail-out mount")
@@ -829,6 +837,7 @@ ns:Listen("THEME", function() if win and win:IsShown() then O:Refresh() end end)
 -- Slash commands
 -------------------------------------------------------------------------------
 local HELP = {
+	"|cffffffff/sh dock|r return all panels to Compact",
 	"|cffffffff/sh layout compact|r, strip or full",
 	"|cffffffff/sh summary|r fishing report",
 	"|cffffffff/sh fish|r search catches",
@@ -864,6 +873,11 @@ SlashCmdList.SHARPHOOK = function(msg)
 	local cmd, arg = (msg or ""):lower():match("^%s*(%S*)%s*(.-)%s*$")
 	if cmd == "" then
 		ns.hud:Toggle()
+	elseif cmd == "dock" then
+		ns.db.hud.layout = "compact"
+		ns.panels:Reset()
+		ns.hud:UpdateVisibility()
+		O:Refresh()
 	elseif cmd == "layout" then
 		if arg == "strip" or arg == "compact" or arg == "full" then
 			ns.db.hud.layout = arg

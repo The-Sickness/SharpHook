@@ -514,7 +514,7 @@ local function BuildDeck()
 	local f = CreateFrame("Frame", "SharpHookCompact", UIParent)
 	deck = f
 	f:Hide()
-	f:SetSize(352, 148)
+	f:SetSize(352, 174)
 	f:SetFrameStrata("MEDIUM")
 	f:SetClampedToScreen(true)
 	f:SetMovable(true)
@@ -528,6 +528,7 @@ local function BuildDeck()
 		local point, _, _, x, y = self:GetPoint()
 		local p = ns.db.hud
 		p.point, p.x, p.y = point, x, y
+		ns.panels:Layout()
 	end)
 	local bg, edges = Glass(f)
 	local rule = f:CreateTexture(nil, "ARTWORK")
@@ -583,7 +584,7 @@ local function BuildDeck()
 	local panel = CreateFrame("Frame",nil,f)
 	f.detail = panel
 	panel:SetPoint("TOPLEFT",12,-90)
-	panel:SetSize(328,52)
+	panel:SetSize(328,78)
 	f.values = {}
 	for i, caption in ipairs({"CAUGHT", "PER HOUR", "VALUE", "BAG SLOTS", "LURES"}) do
 		local x = (i-1)*66
@@ -903,8 +904,11 @@ function H:ApplyPosition()
 	deck:ClearAllPoints()
 	deck:SetPoint(p.point or "CENTER", UIParent, p.point or "CENTER", p.x or 0, p.y or 0)
 	deck:SetScale(p.scale or 1)
-	deck:SetHeight(p.layout == "strip" and 89 or 148)
+	deck:SetHeight(p.layout == "strip" and 89 or 174)
 	deck.detail:SetShown(p.layout ~= "strip")
+	hud:SetAlpha(p.opacity)
+	deck:SetAlpha(p.opacity)
+	ns.panels:Layout()
 end
 
 -- Visibility
@@ -931,6 +935,7 @@ function H:UpdateVisibility()
 	self:ApplyPosition()
 	hud:SetShown(want and ns.db.hud.layout == "full")
 	deck:SetShown(want and ns.db.hud.layout ~= "full")
+	ns.panels:Layout()
 	if want then
 		ns.supplies:Scan()
 		self:RefreshAll()
@@ -1125,6 +1130,7 @@ end
 ns:Listen("LOGIN", function()
 	Build()
 	BuildDeck()
+	ns.panels:Build(deck)
 	BuildMinimap()
 	-- 1.3.4: older builds could switch auto mode off from /sh, or leave the HUD
 	-- closed for good from the X. Start everyone on pole controlled visibility.
