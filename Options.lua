@@ -532,6 +532,7 @@ local groups = {
 		{ "sounds.threat", "Threat / nemesis", tones },
 		{ "sounds.discovery", "New discovery", tones },
 		{ "sounds.rare", "Notable catch", tones },
+		{ "sounds.goal", "Goal or contract complete", tones },
 		{ "sounds.skill", "Skill gain", tones },
 		{ "sounds.bags", "Bag space", tones },
 		{ "sounds.lures", "Lure supply", tones },
@@ -837,6 +838,8 @@ ns:Listen("THEME", function() if win and win:IsShown() then O:Refresh() end end)
 -- Slash commands
 -------------------------------------------------------------------------------
 local HELP = {
+	"|cffffffff/sh goals|r contracts and achievements",
+	"|cffffffff/sh goal|r catch, minutes, value, skill or item + amount (then item ID)",
 	"|cffffffff/sh dock|r return all panels to Compact",
 	"|cffffffff/sh layout compact|r, strip or full",
 	"|cffffffff/sh summary|r fishing report",
@@ -873,6 +876,10 @@ SlashCmdList.SHARPHOOK = function(msg)
 	local cmd, arg = (msg or ""):lower():match("^%s*(%S*)%s*(.-)%s*$")
 	if cmd == "" then
 		ns.hud:Toggle()
+	elseif cmd == "goals" or cmd == "contracts" or cmd == "achievements" then
+		ns.journal:Show("goals")
+	elseif cmd == "goal" then
+		ns.goals:Command(arg)
 	elseif cmd == "dock" then
 		ns.db.hud.layout = "compact"
 		ns.panels:Reset()

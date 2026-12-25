@@ -236,7 +236,7 @@ local function FishView()
 		if order == 2 then return a.key < b.key end
 		return a.key > b.key
 	end)
-	list[1] = Header(string.format("%d matches, %d lifetime items. Click for map. Shift-click to star.", #fish, total))
+	list[1] = Header(string.format("%d matches, %d lifetime items. Click for map. Shift to star. Ctrl to set goal.", #fish, total))
 	if #fish == 0 then list[2] = Header("No matches. Try another name, zone or filter.") end
 	for _, f in ipairs(fish) do
 		local bestZone, bestN = nil, 0
@@ -248,7 +248,8 @@ local function FishView()
 		if f.e.favorite then row.text = "|cffffcf55*|r " .. row.text end
 		local map = row.onClick
 		row.onClick = function()
-			if IsShiftKeyDown() then
+			if IsControlKeyDown() then ns.goals:Item(f.id)
+			elseif IsShiftKeyDown() then
 				f.e.favorite = not f.e.favorite
 				J:Show()
 			elseif map then map() end
@@ -452,6 +453,7 @@ local TABS = {
 	{ key = "pvp", label = "PvP" },
 	{ key = "trophies", label = "Trophies" },
 	{ key = "records", label = "Records" },
+	{ key = "goals", label = "Goals" },
 }
 
 local WIDTH = 660
@@ -606,6 +608,7 @@ function J:Show(tab)
 	local list
 	if J.tab == "zone" then list = ZoneView(J.zone)
 	elseif J.tab == "zones" then list = ZonesView()
+	elseif J.tab == "goals" then list = ns.goals:Rows()
 	elseif J.tab == "fish" then list = FishView()
 	elseif J.tab == "pools" then list = PoolsView()
 	elseif J.tab == "plan" then list = PlanView()
@@ -635,4 +638,8 @@ ns:On("GET_ITEM_INFO_RECEIVED", function(_, id, success)
 			if frame:IsShown() and J.tab == "fish" then J:Show() end
 		end)
 	end
+end)
+
+ns:Listen("GOALS_CHANGED",function()
+	if frame and frame:IsShown() and J.tab=="goals" then J:Show() end
 end)
