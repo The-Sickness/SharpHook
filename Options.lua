@@ -838,6 +838,8 @@ ns:Listen("THEME", function() if win and win:IsShown() then O:Refresh() end end)
 -- Slash commands
 -------------------------------------------------------------------------------
 local HELP = {
+	"|cffffffff/sh keycheck|r show active fishing bindings",
+	"|cffffffff/sh fixkey|r release temporary fishing overrides without rebinding",
 	"|cffffffff/sh guide|r encyclopedia and collection",
 	"|cffffffff/sh goals|r contracts and achievements",
 	"|cffffffff/sh goal|r catch, minutes, value, skill or item + amount (then item ID)",
@@ -901,6 +903,10 @@ SlashCmdList.SHARPHOOK = function(msg)
 		ns.journal:Show("fish")
 	elseif cmd == "sounds" then
 		O:Open("sounds")
+	elseif cmd == "fixkey" then
+		ns.fish:ResetFishingKey()
+	elseif cmd == "keycheck" then
+		ns.fish:KeyCheck()
 	elseif cmd == "key" then
 		O:CaptureKey(1)
 	elseif cmd == "keys" or cmd == "binds" then

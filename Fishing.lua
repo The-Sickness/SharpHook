@@ -19,7 +19,7 @@ local GEAR_SLOTS = { 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18 
 local fishingName
 local castButton, lureButton, fightButton, bindOwner, clickOwner
 local Disarm -- double-click arm release; defined with the double-click code
-local reelOn = false
+local reelKeys, missingSince
 
 -------------------------------------------------------------------------------
 -- Queries
@@ -392,20 +392,20 @@ function F:SetKey(key)
 	ns:Fire("KEY_CHANGED")
 end
 
-local function SetReel(on)
-	if InCombatLockdown() or on == reelOn then return end
+-- Track which keys we actually armed. UPDATE_BINDINGS can also be emitted by
+-- override changes, so only mutate the override when the key set changes.
+local function SetReel(on, force)
+	if not bindOwner or InCombatLockdown() then return end
+	local keys = on and ns.db.oneKey and { F:GetKeys() } or {}
+	local signature = #keys > 0 and table.concat(keys, " ") or nil
+	if not force and signature == reelKeys then return end
+	reelKeys = signature
 	ClearOverrideBindings(bindOwner)
-	if on and ns.db.oneKey then
-		for _, key in ipairs({ F:GetKeys() }) do
-			SetOverrideBinding(bindOwner, true, key, "INTERACTTARGET")
-		end
+	for _, key in ipairs(keys) do
+		SetOverrideBinding(bindOwner, true, key, "INTERACTTARGET")
 	end
-	reelOn = on
 end
 
--------------------------------------------------------------------------------
--- Line watcher: arms reel only when the bobber is the soft interact target
--------------------------------------------------------------------------------
 local watcher = CreateFrame("Frame")
 watcher:Hide()
 local elapsedAcc = 0
@@ -422,13 +422,34 @@ local function BobberTargeted()
 	return guid:find("^GameObject") ~= nil
 end
 
--- The key stays armed to reel for the whole cast. Detection only drives the HUD:
--- it never takes the reel away, so a missed detection can't block you.
+local function OnChannelStop()
+	local hadLine = F.lineOut
+	F.lineOut, missingSince = false, nil
+	watcher:Hide()
+	SetReel(false)
+	if hadLine then
+		F:UpdateState()
+		ns:Fire("LINE_IN")
+	end
+end
+
+-- A lost CHANNEL_STOP must never leave the fishing key assigned to Interact.
+-- Ignore a brief empty channel read and never compare a protected name.
 watcher:SetScript("OnUpdate", function(self, elapsed)
 	elapsedAcc = elapsedAcc + elapsed
 	if elapsedAcc < 0.1 then return end
 	elapsedAcc = 0
-	if not F.lineOut then self:Hide() return end
+	local now = GetTime()
+	if not F.lineOut or InCombatLockdown() or now >= F.channelEnd + 0.25 then
+		return OnChannelStop()
+	end
+	local name = UnitChannelInfo("player")
+	if not ns.Secret(name) and name ~= F:FishingName() then
+		missingSince = missingSince or now
+		if name or now - missingSince >= 0.25 then return OnChannelStop() end
+		return
+	end
+	missingSince = nil
 	SetReel(true)
 	local prev = F.state
 	F.state = BobberTargeted() == true and "reel" or "line"
@@ -438,26 +459,45 @@ end)
 local function OnChannelStart()
 	Disarm("cast")
 	local name, _, _, startMS, endMS = UnitChannelInfo("player")
-	if ns.Secret(name, startMS, endMS) or name ~= F:FishingName() then return end
+	if InCombatLockdown() or ns.Secret(name) or name ~= F:FishingName() then return OnChannelStop() end
+	if ns.Secret(startMS) then startMS = nil end
+	if ns.Secret(endMS) then endMS = nil end
+	missingSince = nil
 	F.lineOut = true
 	F.channelStart = (startMS or GetTime() * 1000) / 1000
-	F.channelEnd = (endMS or (GetTime() + 30) * 1000) / 1000
+	F.channelEnd = math.min((endMS or (GetTime() + 30) * 1000) / 1000, GetTime() + 32)
+	if F.channelEnd <= GetTime() then F.channelEnd = GetTime() + 30 end
 	F.state = "line"
 	elapsedAcc = 1
 	watcher:Show()
 	ns:Fire("CAST")
 end
 
-local function OnChannelStop()
-	if not F.lineOut then return end
-	F.lineOut = false
-	watcher:Hide()
-	SetReel(false)
-	F:UpdateState()
-	ns:Fire("LINE_IN")
+-- Double right-click cleanup uses the existing mouse-release guard.
+function F:ResetFishingKey()
+	if InCombatLockdown() then
+		ns:Print("Fishing key reset queued until combat ends.")
+		return ns:AfterCombat("resetFishingKey", function() F:ResetFishingKey() end)
+	end
+	Disarm("manual reset")
+	OnChannelStop()
+	SetReel(false, true)
+	self:RefreshMacros()
+	ns:Print("Temporary fishing bindings cleared. Your saved keys are unchanged.")
+	self:KeyCheck()
 end
 
--------------------------------------------------------------------------------
+function F:KeyCheck()
+	local keys = { self:GetKeys() }
+	ns:Print("Fishing: " .. self.state .. " / one-key " .. (ns.db.oneKey and "on" or "off")
+		.. " / reel override: " .. (reelKeys or "none"))
+	if #keys == 0 then return ns:Print("No fishing key in this binding set. Use /sh key to assign one.") end
+	for _,key in ipairs(keys) do
+		local action = GetBindingAction(key, true)
+		if not ns.Secret(action) then ns:Print(key .. " currently runs " .. (action or "nothing")) end
+	end
+end
+
 -- Double right-click to cast
 -------------------------------------------------------------------------------
 -- How it works: the first quick right-click on open water ARMS the next
@@ -594,6 +634,8 @@ local function CheckMode()
 		ns:Fire("FISHING_MODE", true)
 	elseif not pole and F.mode then
 		F.mode = false
+		OnChannelStop()
+		Disarm("pole removed")
 		ns.cdb.returnSet = nil
 		RestoreCVars()
 		ns:Fire("FISHING_MODE", false)
@@ -655,7 +697,10 @@ ns:On("UNIT_SPELLCAST_CHANNEL_START", function(_, unit) if unit == "player" then
 ns:On("UNIT_SPELLCAST_CHANNEL_STOP", function(_, unit) if unit == "player" then OnChannelStop() end end)
 
 ns:Listen("COMBAT_START", function()
-	reelOn = false -- the secure driver already cleared the override
+	-- The secure state driver clears the override during lockdown.
+	reelKeys = nil
+	OnChannelStop()
+	Disarm("combat")
 	F.state = "combat"
 	ns:Fire("STATE", "combat")
 end)
@@ -663,7 +708,23 @@ end)
 ns:Listen("COMBAT_END", function()
 	CheckMode()
 	F:RefreshMacros()
-	if F.lineOut then elapsedAcc = 1 watcher:Show() end
+	SetReel(F.lineOut, true)
+end)
+
+local function ReleaseTemporaryKeys()
+	OnChannelStop()
+	Disarm("transition")
+end
+ns:On("PLAYER_LEAVING_WORLD", ReleaseTemporaryKeys)
+ns:On("PLAYER_DEAD", ReleaseTemporaryKeys)
+ns:On("PLAYER_ENTERING_WORLD", function()
+	ReleaseTemporaryKeys()
+	SetReel(false, true)
+	QueueRefresh()
+end)
+ns:On("UNIT_SPELLCAST_INTERRUPTED", function(_, unit, _, spellID)
+	if unit == "player" and not ns.Secret(spellID) and
+		(spellID == D.FISHING_SPELL or spellID == D.FISHING_SPELL_MODERN) then OnChannelStop() end
 end)
 
 ns:On("PLAYER_LOGOUT", function()
