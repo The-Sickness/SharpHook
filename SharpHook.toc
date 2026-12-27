@@ -2,7 +2,7 @@
 ## Title: |cff33ccffSharp|rHook
 ## Notes: One-key fishing for WoW Forever with detachable HUD panels, a fishing guide, contracts, collection tracking, Pool Run and Watchtower.
 ## Author: Sharpedge_Gaming
-## Version: 2.4.2
+## Version: 2.4.3
 ## IconTexture: Interface\Icons\Trade_Fishing
 ## SavedVariables: SharpHookDB
 ## SavedVariablesPerCharacter: SharpHookCharDB

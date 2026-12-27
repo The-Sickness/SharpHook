@@ -279,7 +279,7 @@ local function OnChanged(path)
 	if path == "dangerMap" or path == "dangerMapShow" then ns:Fire("DANGER_CHANGED") end
 	if path == "hud.onlyFishing" then ns.hud.visible = nil end
 	if path:find("^hud") then ns.hud:UpdateVisibility() end
-	if path == "mapPins" or path == "minimapPins" then ns:Fire("POOLS_CHANGED") end
+	if path == "mapPins" or path == "catchPins" or path == "minimapPins" then ns:Fire("POOLS_CHANGED") end
 	ns.fish.QueueRefresh()
 	ns.hud:RefreshAll()
 end
@@ -362,6 +362,7 @@ local DRAWERS = {
 		rows = {
 			{ "pools", "Log pools you hover or fish from" },
 			{ "mapPins", "Pool pins on the world map", "Zone and continent maps." },
+			{ "catchPins", "Show all catch locations on zone maps", "Orange dots include shared catches. Clear a selected fish to return to this view." },
 			{ "minimapPins", "Pool pins on the minimap" },
 			{ "shareGuild", "Share data with your guild", "Channel access for pools, catch locations and Lookout reports." },
 			{ "shareParty", "Share data with your party or raid" },
@@ -841,6 +842,8 @@ ns:Listen("THEME", function() if win and win:IsShown() then O:Refresh() end end)
 -- Slash commands
 -------------------------------------------------------------------------------
 local HELP = {
+	"|cffffffff/sh spots|r show saved pools and catch locations",
+	"|cffffffff/sh mapcheck|r count saved fishing locations",
 	"|cffffffff/sh keycheck|r show active fishing bindings",
 	"|cffffffff/sh fixkey|r release temporary fishing overrides without rebinding",
 	"|cffffffff/sh guide|r encyclopedia and collection",
@@ -962,6 +965,10 @@ SlashCmdList.SHARPHOOK = function(msg)
 		else
 			ns:Print("Pool Run recheck is " .. (ns.db.runRecheck or 8) .. " minutes. Use /sh recheck <1 to 120>.")
 		end
+	elseif cmd == "mapcheck" then
+		ns.map:SpotCheck()
+	elseif cmd == "spots" then
+		ns.map:ShowSpots()
 	elseif cmd == "map" then
 		ns.map:OpenMapHere()
 	elseif cmd == "journal" or cmd == "j" then

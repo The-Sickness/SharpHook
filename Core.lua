@@ -159,6 +159,7 @@ local defaults = {
 	streaks = true,
 	trophies = true,
 	trophyShots = false,
+	catchPins = true,
 	mapPins = true,
 	callParty = true,
 	callColor = true,

@@ -5,6 +5,7 @@
 local _, ns = ...
 local api, D = ns.api, ns.data
 local M = {}
+local lastMap, lastScale, lastW, lastH
 ns.map = M
 
 local FLAT = "Interface\\Buttons\\WHITE8x8"
@@ -94,6 +95,7 @@ function M:AddCatch(mapID, x, y, itemID, qty, src)
 	local cy = math.min(GRID - 1, math.max(0, math.floor(y * GRID)))
 	local key = cx .. ":" .. cy
 	cells[key] = (cells[key] or 0) + (qty or 1)
+	if M.focus == itemID or (not M.focus and ns.db.catchPins) then lastMap = nil end
 	if src == "me" then ns:Fire("CATCH_SPOT", mapID, cx, cy, itemID, qty or 1) end
 end
 
@@ -150,6 +152,9 @@ local function MakePin(parent, size)
 			if p.src == "shared" and p.by then GameTooltip:AddLine("Shared by " .. p.by, 0.6, 0.8, 1) end
 			if p.checked then GameTooltip:AddLine("Pool Run checked " .. date("%H:%M", p.checked), 0.7, 0.7, 0.7) end
 			GameTooltip:AddLine("Click: Pool Run to this spot", 0.2, 0.8, 1)
+		elseif i.kind == "spot" then
+			GameTooltip:AddLine("Fishing location", 1, .65, .15)
+			GameTooltip:AddLine(i.n .. " items recorded here, including shared catches", 1, 1, 1)
 		elseif i.kind == "danger" then
 			local c = i.cell
 			GameTooltip:AddLine("Hostile activity", DANGER_COLOR[1], DANGER_COLOR[2], DANGER_COLOR[3])
@@ -185,7 +190,9 @@ end
 -------------------------------------------------------------------------------
 local overlay, wmPins, wmUsed = nil, {}, 0
 local banner
-local lastMap, lastScale, lastW = nil, nil, nil
+-- Hostile updates must never recycle or hide fishing buttons.
+local dangerPins, dangerDirty = {}, true
+local BuildWorldMap
 
 local function WMPin()
 	wmUsed = wmUsed + 1
@@ -200,9 +207,11 @@ end
 -- Where does (x, y) on mapID land on the map being shown? nil if not on it.
 local function Project(mapID, x, y, shown)
 	if mapID == shown then return x, y end
-	if not C_Map.GetMapRectOnMap then return end
+	if not C_Map or not C_Map.GetMapRectOnMap then return end
 	local ok, left, right, top, bottom = pcall(C_Map.GetMapRectOnMap, mapID, shown)
-	if not ok or not left or right == left then return end
+	if not ok or ns.Secret(left,right,top,bottom) then return end
+	if type(left)~="number" or type(right)~="number" or type(top)~="number" or type(bottom)~="number" then return end
+	if right==left or top==bottom then return end
 	return left + x * (right - left), top + y * (bottom - top)
 end
 
@@ -216,12 +225,37 @@ local function PlaceWM(pin, px, py, size, scale)
 	pin:Show()
 end
 
+local function RefreshDanger(shown,scale)
+	local used = 0
+	if ns.db.dangerMap and ns.db.dangerMapShow then
+		ns.pvp:EachDanger(shown,function(x,y,cell,w)
+			used = used+1
+			local pin = dangerPins[used]
+			if not pin then
+				pin = MakePin(overlay,12)
+				pin:SetFrameLevel(overlay:GetFrameLevel())
+				dangerPins[used] = pin
+			end
+			Paint(pin,DANGER_COLOR,math.min(.85,.3+w*.06))
+			pin.info = {kind="danger",cell=cell}
+			PlaceWM(pin,x,y,7+math.min(w,12)*1.1,scale)
+		end)
+	end
+	for i=used+1,#dangerPins do dangerPins[i]:Hide() end
+	dangerDirty = false
+end
+
 function M:RefreshWorldMap()
 	if not overlay or not WorldMapFrame:IsShown() then return end
 	wmUsed = 0
 	local shown = WorldMapFrame:GetMapID()
-	local scale = WorldMapFrame.ScrollContainer.GetCanvasScale and WorldMapFrame.ScrollContainer:GetCanvasScale() or 1
-	if not shown or not scale or scale <= 0 then scale = 1 end
+	local scroll = WorldMapFrame.ScrollContainer
+	local scale = scroll.GetCanvasScale and scroll:GetCanvasScale() or 1
+	if not shown or scale <= 0 or overlay:GetWidth() <= 0 or overlay:GetHeight() <= 0 then
+		lastMap = nil
+		return
+	end
+	RefreshDanger(shown,scale)
 
 	if ns.db.mapPins and shown then
 		for mapID, list in pairs(ns.db.poolsSeen) do
@@ -232,37 +266,34 @@ function M:RefreshWorldMap()
 					local pin = WMPin()
 					Paint(pin, M.IsWreck(p.name) and WRECK_COLOR or POOL_COLOR, p.src == "shared" and 0.75 or 1)
 					pin.info = { kind = "pool", pool = p, mapID = mapID }
+					pin:SetFrameLevel(overlay:GetFrameLevel()+2)
 					PlaceWM(pin, px, py, zoneView and 12 or 7, scale)
 				end
 			end
 		end
 	end
 
-	-- Danger Map heat (zone maps only, so continents don't turn into a red rash)
-	if ns.db.dangerMap and ns.db.dangerMapShow and shown and ns.pvp then
-		ns.pvp:EachDanger(shown, function(x, y, cell, w)
-			local pin = WMPin()
-			Paint(pin, DANGER_COLOR, math.min(0.85, 0.3 + w * 0.06))
-			pin.info = { kind = "danger", cell = cell }
-			PlaceWM(pin, x, y, 7 + math.min(w, 12) * 1.1, scale)
-		end)
-	end
-
-	if M.focus and shown then
+	-- Individual item focus takes priority. Otherwise combine catches in the
+	-- same grid cell into one pin, independent of whether a pool was hovered.
+	if M.focus or ns.db.catchPins then
 		for mapID, byMap in pairs(ns.db.catchGrid or {}) do
-			local cells = byMap[M.focus]
-			if cells then
-				for key, n in pairs(cells) do
-					local cx, cy = key:match("^(%d+):(%d+)$")
-					cx, cy = tonumber(cx), tonumber(cy)
-					if cx then
-						local px, py = Project(mapID, (cx + 0.5) / GRID, (cy + 0.5) / GRID, shown)
-						if px and px >= 0 and px <= 1 and py >= 0 and py <= 1 then
-							local pin = WMPin()
-							Paint(pin, CATCH_COLOR, 0.8)
-							pin.info = { kind = "catch", itemID = M.focus, n = n }
-							PlaceWM(pin, px, py, (mapID == shown and 9 or 6) + math.min(n, 12), scale)
-						end
+			local cells = M.focus and byMap[M.focus] or nil
+			if not M.focus and mapID == shown then
+				cells = {}
+				for _, counts in pairs(byMap) do
+					for key,n in pairs(counts) do cells[key] = (cells[key] or 0) + n end
+				end
+			end
+			for key,n in pairs(cells or {}) do
+				local cx,cy = key:match("^(%d+):(%d+)$")
+				if cx then
+					local px,py = Project(mapID,(tonumber(cx)+.5)/GRID,(tonumber(cy)+.5)/GRID,shown)
+					if px and px>=0 and px<=1 and py>=0 and py<=1 then
+						local pin = WMPin()
+						Paint(pin,CATCH_COLOR,.8)
+						pin:SetFrameLevel(overlay:GetFrameLevel()+1)
+						pin.info = { kind=M.focus and "catch" or "spot", itemID=M.focus, n=n }
+						PlaceWM(pin,px,py,M.focus and (8+math.min(n,10)) or 8,scale)
 					end
 				end
 			end
@@ -282,9 +313,12 @@ function M:RefreshWorldMap()
 	end
 end
 
-local function BuildWorldMap()
-	if not (WorldMapFrame and WorldMapFrame.ScrollContainer and WorldMapFrame.ScrollContainer.Child) then return end
-	local canvas = WorldMapFrame.ScrollContainer.Child
+BuildWorldMap = function()
+	if overlay then return end
+	local scroll = WorldMapFrame and WorldMapFrame.ScrollContainer
+	if not scroll then return end
+	local canvas = scroll.Child or (scroll.GetCanvas and scroll:GetCanvas())
+	if not canvas then return end
 	overlay = CreateFrame("Frame", "SharpHookMapOverlay", canvas)
 	overlay:SetAllPoints(canvas)
 	overlay:SetFrameLevel((canvas:GetFrameLevel() or 1) + 2000)
@@ -314,10 +348,13 @@ local function BuildWorldMap()
 		acc = 0
 		local shown = WorldMapFrame:GetMapID()
 		local scale = WorldMapFrame.ScrollContainer.GetCanvasScale and WorldMapFrame.ScrollContainer:GetCanvasScale() or 1
-		local w = overlay:GetWidth()
-		if shown ~= lastMap or scale ~= lastScale or w ~= lastW then
-			lastMap, lastScale, lastW = shown, scale, w
+		local w,h = overlay:GetWidth(),overlay:GetHeight()
+		if not shown or w<=0 or h<=0 or scale<=0 then lastMap=nil return end
+		if shown ~= lastMap or scale ~= lastScale or w ~= lastW or h ~= lastH then
+			lastMap, lastScale, lastW, lastH = shown, scale, w,h
 			M:RefreshWorldMap()
+		elseif dangerDirty then
+			RefreshDanger(shown,scale)
 		end
 	end)
 	WorldMapFrame:HookScript("OnShow", function() lastMap = nil end)
@@ -334,9 +371,12 @@ function M:ShowCatches(itemID)
 	end
 	if InCombatLockdown() then return ns:Print("The map can't open in combat.") end
 	self.focus = itemID
-	if not WorldMapFrame:IsShown() then
-		if ToggleWorldMap then ToggleWorldMap() else WorldMapFrame:Show() end
+	ns.db.catchFocus = itemID
+	if not WorldMapFrame or not WorldMapFrame:IsShown() then
+		if ToggleWorldMap then ToggleWorldMap() elseif WorldMapFrame then WorldMapFrame:Show() end
 	end
+	BuildWorldMap()
+	if not WorldMapFrame then return end
 	if WorldMapFrame.SetMapID then WorldMapFrame:SetMapID(mapID) end
 	lastMap = nil
 	self:RefreshWorldMap()
@@ -344,15 +384,18 @@ end
 
 function M:ClearFocus()
 	self.focus = nil
+	ns.db.catchFocus = nil
 	lastMap = nil
 	self:RefreshWorldMap()
 end
 
 function M:OpenMapHere()
 	if InCombatLockdown() then return end
-	if not WorldMapFrame:IsShown() then
-		if ToggleWorldMap then ToggleWorldMap() else WorldMapFrame:Show() end
+	if not WorldMapFrame or not WorldMapFrame:IsShown() then
+		if ToggleWorldMap then ToggleWorldMap() elseif WorldMapFrame then WorldMapFrame:Show() end
 	end
+	BuildWorldMap()
+	if not WorldMapFrame then return end
 	local mapID = api.MapID()
 	if mapID and WorldMapFrame.SetMapID then WorldMapFrame:SetMapID(mapID) end
 	lastMap = nil
@@ -451,12 +494,14 @@ end
 -------------------------------------------------------------------------------
 ns:Listen("LOGIN", function()
 	ns.db.catchGrid = ns.db.catchGrid or {}
+	M.focus = ns.db.catchFocus
 	-- older versions stored pools without a source
 	for _, list in pairs(ns.db.poolsSeen) do
 		for _, p in ipairs(list) do p.src = p.src or "me" end
 	end
 	BuildWorldMap()
 	C_Timer.NewTicker(0.2, function()
+		if not overlay and WorldMapFrame then BuildWorldMap() end
 		if ns.db.minimapPins or mmUsed > 0 then M:RefreshMinimap() end
 	end)
 end)
@@ -464,4 +509,36 @@ end)
 ns:Listen("POOLS_CHANGED", function() M:RefreshMinimap() end)
 ns:Listen("POOL", function() lastMap = nil end)
 ns:Listen("POOLS_CHANGED", function() lastMap = nil end)
-ns:Listen("DANGER_CHANGED", function() lastMap = nil end)
+ns:Listen("DANGER_CHANGED", function() dangerDirty = true end)
+
+function M:SpotCheck()
+	local here = api.MapID()
+	local pools,localPools,spots,localSpots = 0,0,0,0
+	for mapID,list in pairs(ns.db.poolsSeen) do
+		pools = pools+#list
+		if here==mapID then localPools=#list end
+	end
+	for mapID,items in pairs(ns.db.catchGrid) do
+		local seen = {}
+		for _,cells in pairs(items) do
+			for key in pairs(cells) do
+				if not seen[key] then
+					seen[key] = true
+					spots = spots+1
+					if here==mapID then localSpots=localSpots+1 end
+				end
+			end
+		end
+	end
+	ns:Print(string.format("Saved pools: %d here / %d total. Catch locations: %d here / %d total.",localPools,pools,localSpots,spots))
+	ns:Print("Zone map "..tostring(here).." / pool pins "..(ns.db.mapPins and "on" or "off").." / catch pins "..(self.focus and ("item "..self.focus) or ns.db.catchPins and "on" or "off").." / overlay "..(overlay and "ready" or "waiting"))
+end
+
+function M:ShowSpots()
+	if InCombatLockdown() then return ns:Print("Use /sh spots after combat.") end
+	ns.db.mapPins,ns.db.catchPins = true,true
+	self:ClearFocus()
+	self:OpenMapHere()
+	self:SpotCheck()
+	ns.options:Refresh()
+end
