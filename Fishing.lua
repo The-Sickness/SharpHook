@@ -194,6 +194,43 @@ function SharpHook_ToggleGear() F:ToggleGear() end
 -------------------------------------------------------------------------------
 -- CVar management (saved to disk so a crash while fishing still restores)
 -------------------------------------------------------------------------------
+-- Splash shares the effects bus, which is already at full volume with
+-- Splash boost. Only override Master after an explicit choice, during a cast.
+local MASTER = "Sound_MasterVolume"
+local savedMaster
+local function Percent(n)
+	return math.max(0, math.min(100, math.floor(n + 0.5)))
+end
+
+function F:SplashPercent()
+	local value = tonumber(ns.db.splashVolume)
+	if value then return Percent(value) end
+	return Percent(100 * (tonumber(savedMaster or GetCVar(MASTER)) or 0))
+end
+
+local function RestoreMaster()
+	if savedMaster == nil then return end
+	local ok, result = pcall(SetCVar, MASTER, savedMaster)
+	if ok and result ~= false then
+		savedMaster = nil
+	elseif InCombatLockdown() then
+		ns:AfterCombat("restoreMaster", RestoreMaster)
+	end
+end
+
+function F:UpdateSplash()
+	if not self.lineOut or not ns.db.splash or not tonumber(ns.db.splashVolume) or InCombatLockdown() then
+		return RestoreMaster()
+	end
+	if savedMaster == nil then
+		local current = GetCVar(MASTER)
+		if not tonumber(current) then return end
+		savedMaster = current
+	end
+	local ok, result = pcall(SetCVar, MASTER, tostring(self:SplashPercent()/100))
+	if not ok or result == false then RestoreMaster() end
+end
+
 local function CVarPlan()
 	local db = ns.db
 	local plan = {}
@@ -236,6 +273,13 @@ local function RestoreCVars()
 		pcall(SetCVar, cvar, value)
 	end
 	ns.db.savedCVars = nil
+end
+function F:ReapplySettings()
+	if InCombatLockdown() then
+		return ns:AfterCombat("cvars", function() self:ReapplySettings() end)
+	end
+	RestoreCVars()
+	if self.mode then ApplyCVars() end
 end
 F.RestoreCVars = RestoreCVars
 F.ApplyCVars = ApplyCVars
@@ -425,6 +469,7 @@ end
 local function OnChannelStop()
 	local hadLine = F.lineOut
 	F.lineOut, missingSince = false, nil
+	RestoreMaster()
 	watcher:Hide()
 	SetReel(false)
 	if hadLine then
@@ -470,6 +515,7 @@ local function OnChannelStart()
 	F.state = "line"
 	elapsedAcc = 1
 	watcher:Show()
+	F:UpdateSplash()
 	ns:Fire("CAST")
 end
 
@@ -728,6 +774,7 @@ ns:On("UNIT_SPELLCAST_INTERRUPTED", function(_, unit, _, spellID)
 end)
 
 ns:On("PLAYER_LOGOUT", function()
+	RestoreMaster()
 	-- leave the client exactly how we found it
 	if ns.db and ns.db.savedCVars then
 		for cvar, value in pairs(ns.db.savedCVars) do pcall(SetCVar, cvar, value) end

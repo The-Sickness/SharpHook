@@ -269,9 +269,9 @@ local CVAR_OPTIONS = { autoLoot = true, splash = true, splashMusic = true, softR
 
 local function OnChanged(path)
 	if CVAR_OPTIONS[path] and ns.fish.mode then
-		ns.fish.RestoreCVars()
-		ns.fish.ApplyCVars()
+		ns.fish:ReapplySettings()
 	end
+	if path == "splash" then ns.fish:UpdateSplash() O:Refresh() end
 	if path == "minimap.hide" and ns.hud.minimap then
 		ns.hud.minimap:SetShown(not ns.db.minimap.hide)
 	end
@@ -300,13 +300,13 @@ local DRAWERS = {
 		blurb = "Lures, gear sets, looting and sound.",
 		top = "gearsets",
 		rows = {
+			{ "splash", "Splash boost", "With the pole equipped, sound effects run at full volume and ambience is muted." },
+			{ "splashMusic", "Mute music while fishing" },
 			{ "bagAlert", "Warn when general bag slots run low" },
 			{ "lureAlert", "Warn when usable lures run low" },
 			{ "autoLure", "Lure first", "When your pole has no lure, the next press applies your best usable lure." },
 			{ "autoGear", "Swap full fishing set", "With no pole on, the key swaps in your saved fishing set." },
 			{ "autoLoot", "Auto loot while fishing" },
-			{ "splash", "Splash boost", "Sound effects to full, ambience off while the pole is equipped. Put back after." },
-			{ "splashMusic", "Mute music while fishing" },
 		},
 	},
 	{
@@ -638,6 +638,66 @@ local function ExtraControls(page, y, key)
 end
 
 
+local function SplashSlider(page, y)
+	local label = Label(page, FRIZ, 12, CREAM)
+	label:SetPoint("TOPLEFT", 18, y - 4)
+	label:SetText("Splash volume")
+	local pct = Label(page, FRIZ, 12, GOLD)
+	pct:SetPoint("TOPLEFT", 325, y - 4)
+	local slider = CreateFrame("Slider", "SharpHookSplashVolume", page)
+	slider:SetPoint("TOPLEFT", 128, y)
+	slider:SetSize(186, 22)
+	slider:SetOrientation("HORIZONTAL")
+	slider:SetMinMaxValues(0, 100)
+	slider:SetValueStep(1)
+	if slider.SetObeyStepOnDrag then slider:SetObeyStepOnDrag(true) end
+	local rail = Tex(slider, "BACKGROUND", BRASS_DIM, .75)
+	rail:SetPoint("LEFT", 0, 0)
+	rail:SetSize(186, 5)
+	local fill = Tex(slider, "ARTWORK", GOLD, .9)
+	fill:SetPoint("LEFT", 0, 0)
+	fill:SetHeight(5)
+	local knob = Tex(slider, "OVERLAY", CREAM, 1)
+	knob:SetSize(10, 18)
+	slider:SetThumbTexture(knob)
+	local reset = Button(page, 66, 24, "Auto")
+	reset:SetPoint("TOPLEFT", 373, y)
+	local hint = Label(page, FRIZ, 10, TAN)
+	hint:SetPoint("TOPLEFT", 18, y - 29)
+	hint:SetWidth(page:GetWidth()-38)
+	hint:SetWordWrap(true)
+	local syncing = false
+	local function Paint(value)
+		pct:SetText(value .. "%")
+		fill:SetWidth(math.max(1,186 * value/100))
+		fill:SetShown(value > 0)
+		local mode = ns.db.splashVolume == nil and "Auto follows your normal volume." or "Auto restores your usual level."
+		hint:SetText("Sets Master for all game sounds during a cast. " .. mode)
+	end
+	local function Update()
+		syncing = true
+		local value = ns.fish:SplashPercent()
+		slider:SetValue(value)
+		slider:EnableMouse(ns.db.splash)
+		slider:SetAlpha(ns.db.splash and 1 or .4)
+		Paint(value)
+		syncing = false
+	end
+	choices[#choices+1] = Update
+	slider:SetScript("OnValueChanged", function(_, value)
+		if syncing or not ns.db.splash then return end
+		ns.db.splashVolume = math.floor(value+.5)
+		Paint(ns.db.splashVolume)
+		ns.fish:UpdateSplash()
+	end)
+	reset:SetScript("OnClick", function()
+		ns.db.splashVolume = nil
+		ns.fish:UpdateSplash()
+		Update()
+	end)
+	return y - 62
+end
+
 local function BuildPage(drawer)
 	local page = CreateFrame("Frame", nil, scrollChild)
 	page:SetPoint("TOPLEFT")
@@ -651,10 +711,12 @@ local function BuildPage(drawer)
 	if drawer.top == "gearsets" then y = GearSetsBlock(page, y)
 	elseif drawer.top == "themes" then y = ThemesBlock(page, y)
 	elseif drawer.top == "binds" then y = BindsBlock(page, y) end
-	y = ExtraControls(page, y, drawer.key)
+	if drawer.key ~= "tackle" then y = ExtraControls(page, y, drawer.key) end
 	for _, row in ipairs(drawer.rows or {}) do
 		y = CheckRow(page, row, y, page:GetWidth())
+		if row[1] == "splash" then y = SplashSlider(page, y) end
 	end
+	if drawer.key == "tackle" then y = ExtraControls(page, y, drawer.key) end
 	page.height = -y + 16
 	page:SetHeight(page.height)
 	page:Hide()
@@ -842,6 +904,7 @@ ns:Listen("THEME", function() if win and win:IsShown() then O:Refresh() end end)
 -- Slash commands
 -------------------------------------------------------------------------------
 local HELP = {
+	"|cffffffff/sh splash [0-100 or auto]|r adjust cast volume",
 	"|cffffffff/sh spots|r show saved pools and catch locations",
 	"|cffffffff/sh mapcheck|r count saved fishing locations",
 	"|cffffffff/sh keycheck|r show active fishing bindings",
@@ -907,6 +970,20 @@ SlashCmdList.SHARPHOOK = function(msg)
 		ns.supplies:Report()
 	elseif cmd == "fish" then
 		ns.journal:Show("fish")
+	elseif cmd == "splash" then
+		if arg == "" then return O:Open("tackle") end
+		local level = tonumber(arg)
+		if arg == "auto" then
+			ns.db.splashVolume = nil
+		elseif level and level >= 0 and level <= 100 and level%1 == 0 then
+			ns.db.splashVolume = level
+		else
+			return ns:Print("Use /sh splash 0-100 or /sh splash auto.")
+		end
+		ns.fish:UpdateSplash()
+		O:Refresh()
+		ns:Print("Cast Master volume: " .. (level and (level .. "%") or "Auto") ..
+			(ns.db.splash and "" or " (enable Splash boost in Tackle Box)"))
 	elseif cmd == "sounds" then
 		O:Open("sounds")
 	elseif cmd == "fixkey" then
