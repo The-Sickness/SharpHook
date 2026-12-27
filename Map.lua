@@ -156,6 +156,7 @@ local function MakePin(parent, size)
 			GameTooltip:AddLine(string.format("%d sighting%s, %d attack%s, %d death%s", c.n or 0, (c.n or 0) == 1 and "" or "s",
 				c.a or 0, (c.a or 0) == 1 and "" or "s", c.k or 0, (c.k or 0) == 1 and "" or "s"), 1, 1, 1)
 			GameTooltip:AddLine("Last: " .. date("%b %d %H:%M", c.t or time()), 0.7, 0.7, 0.7)
+			GameTooltip:AddLine("Expires at " .. date("%H:%M:%S", time() + ns.pvp:Remaining(c)), 1, 0.8, 0.45)
 		elseif i.kind == "ping" then
 			GameTooltip:AddLine("Lookout: " .. (i.name or "?"), DANGER_COLOR[1], DANGER_COLOR[2], DANGER_COLOR[3])
 			GameTooltip:AddLine("Spotted by a guild or party member", 0.8, 0.8, 0.8)

@@ -392,7 +392,7 @@ local function PvPView()
 	local label = ({ high = "|cffff4040High|r", medium = "|cffffa040Medium|r", low = "|cff40ff70Low|r" })[level or "low"] or "unknown"
 	list[#list + 1] = {
 		icon = "Interface\\TargetingFrame\\UI-TargetingFrame-Skull", text = "Danger where you're standing: " .. label,
-		sub = "Sightings, attacks and deaths leave heat. It fades by half each week. Click to see the red marks on the map.",
+		sub = "Marks expire " .. ns.db.dangerMinutes .. " min after the last report at each spot. Click to view the map.",
 		onClick = function() ns.map:OpenMapHere() end,
 	}
 	local nem = ns.pvp:NemesisList()
@@ -650,4 +650,8 @@ end)
 
 ns:Listen("GOALS_CHANGED",function()
 	if frame and frame:IsShown() and J.tab=="goals" then J:Show() end
+end)
+
+ns:Listen("DANGER_CHANGED", function()
+	if frame and frame:IsShown() and J.tab == "pvp" then J:Show() end
 end)

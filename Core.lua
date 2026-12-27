@@ -149,6 +149,7 @@ local defaults = {
 	theme = "sharp",
 	nemesisAlert = true,
 	dangerMap = true,
+	dangerMinutes = 15,
 	dangerMapShow = true,
 	runAvoidDanger = true,
 	lookoutShare = true,

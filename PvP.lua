@@ -14,7 +14,7 @@ local P = {}
 ns.pvp = P
 
 local GRID = 50               -- danger heat grid per map (cells of 2%)
-local HALF_LIFE = 7 * 86400   -- heat halves every 7 days
+local expiryTimer, nextExpiry
 local NEMESIS_ALERT_GAP = 300 -- seconds between nemesis warnings for the same player
 local WEIGHT = { spotted = 1, targeting = 2, stealth = 2, attack = 4, death = 6, net = 0.5 }
 
@@ -58,25 +58,72 @@ local function CellOf(x, y)
 	return cx, cy, cx .. ":" .. cy
 end
 
+-- A cell represents one location. Only new activity there extends its life.
+local function Lifetime()
+	return 60 * (ns.db.dangerMinutes or 15)
+end
+
+function P:Remaining(c, now)
+	if type(c) ~= "table" or type(c.t) ~= "number" or type(c.w) ~= "number" then return 0 end
+	local age = (now or time()) - c.t
+	if age < 0 or c.t <= 0 then return 0 end
+	return math.max(0, Lifetime() - age)
+end
+
+-- One timer for the earliest expiry across all zones, including an open map.
+local function Schedule(at)
+	if nextExpiry and nextExpiry <= at then return end
+	if expiryTimer then expiryTimer:Cancel() end
+	nextExpiry = at
+	expiryTimer = C_Timer.NewTimer(math.max(1, at - time()), function()
+		expiryTimer, nextExpiry = nil, nil
+		P:PruneDanger()
+	end)
+end
+
+function P:PruneDanger()
+	if expiryTimer then expiryTimer:Cancel() end
+	expiryTimer, nextExpiry = nil, nil
+	local now, soonest = time(), nil
+	for mapID, cells in pairs(ns.db.danger or {}) do
+		for key, c in pairs(cells) do
+			local left = self:Remaining(c, now)
+			if left == 0 then
+				cells[key] = nil
+			elseif not soonest or left < soonest then
+				soonest = left
+			end
+		end
+		if not next(cells) then ns.db.danger[mapID] = nil end
+	end
+	if soonest then Schedule(now + soonest) end
+	ns:Fire("DANGER_CHANGED")
+end
+
 function P:AddDanger(mapID, x, y, kind)
 	if not (mapID and x and y) or not ns.db.dangerMap then return end
 	local _, _, key = CellOf(x, y)
 	local t = DangerTable(mapID)
 	local c = t[key]
-	if not c then c = { w = 0, n = 0, a = 0, k = 0, t = 0 } t[key] = c end
+	local now = time()
+	if self:Remaining(c, now) == 0 then
+		c = { w = 0, n = 0, a = 0, k = 0, t = now }
+		t[key] = c
+	end
 	-- decay what's there before adding, so weight stays "as of now"
-	c.w = self:Decayed(c) + (WEIGHT[kind] or 1)
-	c.t = time()
+	c.w = self:Decayed(c, now) + (WEIGHT[kind] or 1)
+	c.t = now
+	Schedule(now + Lifetime())
 	if kind == "attack" then c.a = c.a + 1
 	elseif kind == "death" then c.k = c.k + 1
 	else c.n = c.n + 1 end
 	ns:Fire("DANGER_CHANGED")
 end
 
-function P:Decayed(c)
-	if not c or not c.w then return 0 end
-	local age = time() - (c.t or 0)
-	return c.w * 0.5 ^ (age / HALF_LIFE)
+function P:Decayed(c, now)
+	local left = self:Remaining(c, now)
+	if left <= 0 then return 0 end
+	return c.w * 0.5 ^ (1 - left / Lifetime())
 end
 
 -- Heat around a point: this cell and its neighbours
@@ -114,7 +161,7 @@ function P:EachDanger(mapID, fn)
 		local cx, cy = key:match("^(%d+):(%d+)$")
 		cx, cy = tonumber(cx), tonumber(cy)
 		local w = self:Decayed(c)
-		if cx and w >= 0.5 then fn((cx + 0.5) / GRID, (cy + 0.5) / GRID, c, w) end
+		if cx and w > 0 then fn((cx + 0.5) / GRID, (cy + 0.5) / GRID, c, w) end
 	end
 end
 
@@ -357,6 +404,7 @@ end)
 ns:Listen("LOGIN", function()
 	ns.db.nemesis = ns.db.nemesis or {}
 	ns.db.danger = ns.db.danger or {}
+	P:PruneDanger()
 	C_Timer.After(3, QueueBail)
 end)
 

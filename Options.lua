@@ -275,6 +275,8 @@ local function OnChanged(path)
 	if path == "minimap.hide" and ns.hud.minimap then
 		ns.hud.minimap:SetShown(not ns.db.minimap.hide)
 	end
+	if path == "dangerMinutes" then ns.pvp:PruneDanger() end
+	if path == "dangerMap" or path == "dangerMapShow" then ns:Fire("DANGER_CHANGED") end
 	if path == "hud.onlyFishing" then ns.hud.visible = nil end
 	if path:find("^hud") then ns.hud:UpdateVisibility() end
 	if path == "mapPins" or path == "minimapPins" then ns:Fire("POOLS_CHANGED") end
@@ -317,7 +319,7 @@ local DRAWERS = {
 			{ "enemyPlates", "Show enemy nameplates while fishing", "Nameplates let the Watchtower see players before they reach you." },
 			{ "watchAlways", "Watch even when not fishing", "Spotting and the Call out key work everywhere, pole or not." },
 			{ "nemesisAlert", "Nemesis warnings", "Suspected attackers get a special warning when they come back. List in the journal's PvP tab." },
-			{ "dangerMap", "Record the Danger Map", "Sightings, attacks and deaths leave heat where they happened. Heat fades over a week." },
+			{ "dangerMap", "Record the Danger Map", "Sightings, attacks and deaths leave heat where they happened. Each new report resets the timer at that spot. Shortening the timer removes older marks immediately." },
 			{ "dangerMapShow", "Show danger heat on the world map", "Red marks, bigger where it's hotter." },
 			{ "runAvoidDanger", "Pool Run avoids hot spots", "Very dangerous spots are only picked when nothing else is ready." },
 			{ "lookoutShare", "Lookout Network: share sightings", "Guild and party members running SharpHook see the hostiles you spot." },
@@ -511,6 +513,7 @@ end
 local choices = {}
 local tones = { "Off", "Bell", "Chime", "Reward", "Alarm" }
 local groups = {
+	lookout = { { "dangerMinutes", "Red dot lifetime (min)", { 1, 5, 10, 15, 30, 60 } } },
 	looks = {
 		{ "hud.layout", "HUD layout", { "compact", "strip", "full" } },
 		{ "hud.opacity", "Main HUD opacity", { .45,.6,.75,.85,1 } },
